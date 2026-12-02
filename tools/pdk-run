@@ -68,6 +68,9 @@ LIBPATH="/lib:/usr/lib:$APPDIR:$APPDIR/$BINDIR"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
+# xdg_toplevel.app_id. Left to SDL it is the executable's name, which natively
+# is ld-linux.so.3 for every title; the app id is what the card should carry.
+[ -n "$APP_ID" ] && export SDL_VIDEO_WAYLAND_WMCLASS="${SDL_VIDEO_WAYLAND_WMCLASS:-$APP_ID}"
 export PULSE_SERVER="${PULSE_SERVER:-unix:/var/run/pulse/native}"
 # Hardware GL, when a Mesa built for armel is installed beside the Debian one.
 #
@@ -128,6 +131,19 @@ fi
 # qemu writes a ~1GB core dump per crash into the app directory; on a device that
 # fills the filesystem long before it helps anyone.
 ulimit -c 0 2>/dev/null || true
+
+# Palm's libPmLogLib.so (in the sysroot, pulled in through libWebOsProxy)
+# guards its globals with a named POSIX semaphore, /dev/shm/sem.PmLogLib, and
+# never recovers it. A title killed while holding it - closing a card can do
+# that - leaves the count at 0, and every PDK title started afterwards blocks in
+# sem_wait() before drawing anything: an empty card, forever.
+# Every process that has the semaphore open has it mapped, so when no process
+# maps it nobody can be holding it, and whatever count it has was left by a dead
+# one. Remove it then; the next sem_open() creates it afresh at 1.
+pmlog_sem=/dev/shm/sem.PmLogLib
+if [ -e "$pmlog_sem" ] && ! grep -qsF "$pmlog_sem" /proc/[0-9]*/maps; then
+    rm -f "$pmlog_sem" 2>/dev/null || true
+fi
 
 # --- how to execute the guest binary ---------------------------------------
 #
