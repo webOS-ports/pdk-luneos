@@ -27,6 +27,9 @@ LEGACY="${LEGACY_ROOTFS:-/home/herrie/webos/305att/nova-cust-image-topaz.rootfs-
 VEER="${VEER_ROOTFS:-/home/herrie/webos/Veer/Doctor211}"
 
 # Modern base. Mesa 22.3 + llvmpipe, SDL2 + sdl12-compat, glibc 2.36.
+# libudev1: SDL2 dlopen()s it for joystick and HID discovery and, when it is
+# missing, tries again on every joystick update (Asphalt 5: some 250 failed
+# loads a second, each a dozen opens and a read of the 64-bit host copy).
 BASE_PKGS="
 libc6 libgcc-s1 libstdc++6 libc6-dev linux-libc-dev libgcc-12-dev
 libgl1-mesa-dri libegl1 libegl-mesa0 libgles1 libgles2 libglapi-mesa libglvnd0
@@ -41,7 +44,7 @@ libsdl2-net-2.0-0 libsdl2-ttf-2.0-0
 libasound2 libpulse0 libsamplerate0 libxcursor1 libxi6 libxrandr2 libxss1
 libxkbcommon0 libdecor-0-0 libxrender1 libsndfile1 libasyncns0 libapparmor1
 libflac12 libvorbis0a libvorbisenc2 libogg0 libopus0 libmpg123-0 libmp3lame0
-libdbus-1-3 libsystemd0 libgcrypt20 libgpg-error0 liblz4-1 libcap2 libxml2 libicu72
+libdbus-1-3 libsystemd0 libgcrypt20 libgpg-error0 liblz4-1 libcap2 libxml2 libicu72 libudev1
 libcairo2 libpixman-1-0 libfontconfig1 libfreetype6 libprojectm3 libgupnp-av-1.0-3
 "
 
