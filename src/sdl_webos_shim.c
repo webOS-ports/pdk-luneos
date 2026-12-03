@@ -16,8 +16,9 @@
 #include <stdint.h>
 #include <dlfcn.h>
 #include "present_geom.h"
+#include "palm_glattr.h"
 
-#define SDL_OPENGL       0x00000002
+#define SDL_OPENGL      0x00000002
 #define SDL_OPENGLES     0x00000040   // Palm addition
 #define SDL_OPENGLESBLIT 0x00000048   // Palm addition (implies OPENGLES)
 #define SDL_FULLSCREEN   0x80000000
@@ -38,7 +39,6 @@ typedef struct SDL_Surface {
 // stock SDL 1.2 entry points, resolved from sdl12-compat at load time
 extern int   SDL_GL_LoadLibrary(const char *path);
 extern void *SDL_GL_GetProcAddress(const char *proc);
-extern int   SDL_GL_SetAttribute(int attr, int value);
 
 typedef SDL_Surface *(*setvideomode_fn)(int, int, int, uint32_t);
 
@@ -106,6 +106,53 @@ void *SDL_GLES_GetProcAddress(const char *proc)
     return SDL_GL_GetProcAddress(proc);
 }
 
+// ---------------------------------------------------------- SDL_GL_*Attribute
+//
+// Palm's SDL numbered the GL attributes past 15 its own way (palm_glattr.h). Glu's
+// engine (Glyder 2, Super KO Boxing 2, Bug Village) asks for SDL_GL_CONTEXT_MAJOR_VERSION
+// 1 and gives up on graphics when that fails, then crashes on the missing device.
+// The context version is kept for request_gles_profile(); retained backing (what
+// the card keeps between frames) has no equivalent and is only remembered.
+
+static int s_gl_major;              // 0: the title did not say
+static int s_gl_minor;
+static int s_gl_retained_backing;
+
+int SDL_GL_SetAttribute(int attr, int value)
+{
+    static int (*real)(int, int);
+    if (!real) real = (int (*)(int, int))dlsym(RTLD_NEXT, "SDL_GL_SetAttribute");
+
+    switch (attr) {
+    case PALM_GL_CONTEXT_MAJOR_VERSION: s_gl_major = value; break;
+    case PALM_GL_CONTEXT_MINOR_VERSION: s_gl_minor = value; break;
+    case PALM_GL_RETAINED_BACKING:      s_gl_retained_backing = value; break;
+    }
+    int stock = palm_glattr_to_sdl12(attr);
+    TRACE("SDL_GL_SetAttribute(%d, %d)%s", attr, value, stock < 0 ? " (Palm only)" : "");
+    if (stock < 0)
+        return 0;
+    return real ? real(stock, value) : -1;
+}
+
+int SDL_GL_GetAttribute(int attr, int *value)
+{
+    static int (*real)(int, int *);
+    if (!real) real = (int (*)(int, int *))dlsym(RTLD_NEXT, "SDL_GL_GetAttribute");
+
+    int stock = palm_glattr_to_sdl12(attr);
+    if (stock >= 0)
+        return real ? real(stock, value) : -1;
+    if (!value)
+        return -1;
+    switch (attr) {
+    case PALM_GL_CONTEXT_MAJOR_VERSION: *value = s_gl_major; break;
+    case PALM_GL_CONTEXT_MINOR_VERSION: *value = s_gl_minor; break;
+    default:                            *value = s_gl_retained_backing; break;
+    }
+    return 0;
+}
+
 int SDL_GLES_SetAttribute(int attr, int value)
 {
     return SDL_GL_SetAttribute(attr, value);
@@ -140,11 +187,14 @@ static void request_gles_profile(void)
     if (!set_attr) { TRACE("no SDL2 SDL_GL_SetAttribute"); return; }
 
     // GLES1 titles (the majority - they link libGLES_CM) need an ES 1.1 context,
-    // GLES2 ones need 2.0. Detect via a GLES1-only entry point.
+    // GLES2 ones need 2.0. The version the title asked for, if it did; otherwise
+    // detect via a GLES1-only entry point.
     int major = 2;
     const char *forced = getenv("PDK_GLES_VERSION");
     if (forced)
         major = atoi(forced);
+    else if (s_gl_major == 1 || s_gl_major == 2)
+        major = s_gl_major;
     else if (dlsym(RTLD_DEFAULT, "glOrthof"))
         major = 1;
 
