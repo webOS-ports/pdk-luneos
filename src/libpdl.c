@@ -27,6 +27,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include "present_geom.h"
+
 // ---------------------------------------------------------------- PDL types
 // Mirrors PDL_types.h / PDL.h so we don't depend on the SDK being installed.
 
@@ -375,6 +377,10 @@ PDL_Err PDL_GetScreenMetrics(PDL_ScreenMetrics *outMetrics)
     if (ws) w = atoi(ws);
     if (hs) h = atoi(hs);
     if (ds) dpi = atoi(ds);
+    // A title sold for one device only draws into that device's screen (the SDL
+    // shim gives its GL surface that size), so report the same screen here.
+    if (!getenv("PDK_GL_NO_OFFSCREEN"))
+        present_device_screen(getenv("PDK_DEVICES"), &w, &h);
 
     outMetrics->horizontalPixels = w;
     outMetrics->verticalPixels   = h;

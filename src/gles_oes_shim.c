@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "texdecode.h"
+#include "present_geom.h"
 
 typedef unsigned int GLenum;
 typedef unsigned int GLuint;
@@ -309,8 +310,6 @@ FWD_VOID(glGenFramebuffersOES,  glGenFramebuffers,
          (GLsizei n, GLuint *fb), (n, fb))
 FWD_VOID(glDeleteFramebuffersOES, glDeleteFramebuffers,
          (GLsizei n, const GLuint *fb), (n, fb))
-FWD_VOID(glBindFramebufferOES, glBindFramebuffer,
-         (GLenum target, GLuint fb), (target, fb))
 FWD_VOID(glGenRenderbuffersOES, glGenRenderbuffers,
          (GLsizei n, GLuint *rb), (n, rb))
 FWD_VOID(glDeleteRenderbuffersOES, glDeleteRenderbuffers,
@@ -406,4 +405,515 @@ void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat,
     }
     if (real)
         real(target, level, internalformat, width, height, border, imageSize, data);
+}
+
+// --- the title's own framebuffer ------------------------------------------
+//
+// A Palm title draws for the screen it asked for (320x480, 1024x768, ...) in
+// that screen's window coordinates: its viewport, its scissor rectangles,
+// glCopyTexImage2D and glReadPixels all assume framebuffer 0 is that size. The
+// card it gets here is 720x1390 or so. Moving viewports and scissors after the
+// fact (above) only ever covered part of that: a copy from the screen read the
+// wrong pixels, and a title that set its viewport for an FBO and drew to the
+// screen through it stayed in a corner.
+//
+// So give it a framebuffer of exactly the size it asked for, and let it believe
+// that is framebuffer 0: binding 0 binds it, and asking which is bound answers
+// 0. At each swap (pdk_gl_present, called by the SDL shim before it swaps) the
+// frame is drawn onto the real framebuffer 0 at one scale, centred, with bars,
+// and touches are mapped back with the same rectangle (pdk_gl_map_point).
+//
+// pdk_gl_begin is called by the SDL shim once SDL_SetVideoMode has made the
+// context. Where something is missing (no FBO extension, no draw_texture, an
+// incomplete framebuffer) it declines and the viewport scaling above stays.
+
+#define GL_FRAMEBUFFER_OES          0x8D40
+#define GL_RENDERBUFFER_OES         0x8D41
+#define GL_COLOR_ATTACHMENT0_OES    0x8CE0
+#define GL_DEPTH_ATTACHMENT_OES     0x8D00
+#define GL_STENCIL_ATTACHMENT_OES   0x8D20
+#define GL_DEPTH24_STENCIL8_OES     0x88F0
+#define GL_DEPTH_COMPONENT16_OES    0x81A5
+#define GL_FRAMEBUFFER_COMPLETE_OES 0x8CD5
+#define GL_TEXTURE_2D               0x0DE1
+#define GL_TEXTURE_BINDING_2D       0x8069
+#define GL_TEXTURE_MIN_FILTER       0x2801
+#define GL_TEXTURE_MAG_FILTER       0x2800
+#define GL_TEXTURE_WRAP_S           0x2802
+#define GL_TEXTURE_WRAP_T           0x2803
+#define GL_LINEAR                   0x2601
+#define GL_CLAMP_TO_EDGE            0x812F
+#define GL_TEXTURE_CROP_RECT_OES    0x8B9D
+#define GL_TEXTURE_ENV              0x2300
+#define GL_TEXTURE_ENV_MODE         0x2200
+#define GL_REPLACE                  0x1E01
+#define GL_ACTIVE_TEXTURE           0x84E0
+#define GL_TEXTURE0                 0x84C0
+#define GL_MAX_TEXTURE_UNITS        0x84E2
+#define GL_COLOR_BUFFER_BIT         0x4000
+#define GL_COLOR_CLEAR_VALUE        0x0C22
+#define GL_COLOR_WRITEMASK          0x0C23
+#define GL_EXTENSIONS               0x1F03
+
+extern void *eglGetCurrentContext(void);
+
+// Mesa's own entry points, past this library's wrappers of the same names.
+static void *next(const char *name)
+{
+    void *p = dlsym(RTLD_NEXT, name);
+    if (!p && verbose()) fprintf(stderr, "[gles-shim] no %s\n", name);
+    return p;
+}
+#define NEXT(var, name) do { if (!(var)) { void *s_ = next(name); memcpy(&(var), &s_, sizeof(var)); } } while (0)
+#define OES(var, name, core) do { if (!(var)) { void *s_ = resolve(name, core); memcpy(&(var), &s_, sizeof(var)); } } while (0)
+
+static struct {
+    void (*bind_fb)(GLenum, GLuint);
+    void (*gen_fb)(GLsizei, GLuint *);
+    void (*del_fb)(GLsizei, const GLuint *);
+    void (*gen_rb)(GLsizei, GLuint *);
+    void (*del_rb)(GLsizei, const GLuint *);
+    void (*bind_rb)(GLenum, GLuint);
+    void (*rb_storage)(GLenum, GLenum, GLsizei, GLsizei);
+    void (*fb_rb)(GLenum, GLenum, GLenum, GLuint);
+    void (*fb_tex)(GLenum, GLenum, GLenum, GLuint, GLint);
+    GLenum (*status)(GLenum);
+    void (*draw_tex)(GLint, GLint, GLint, GLint, GLint);
+    void (*getiv)(GLenum, GLint *);
+    void (*viewport)(GLint, GLint, GLsizei, GLsizei);
+    void (*clear)(unsigned);
+    void (*clear_color)(float, float, float, float);
+    void (*color_mask)(unsigned char, unsigned char, unsigned char, unsigned char);
+    void (*enable)(GLenum);
+    void (*disable)(GLenum);
+    unsigned char (*is_enabled)(GLenum);
+    void (*active_tex)(GLenum);
+    void (*bind_tex)(GLenum, GLuint);
+    void (*gen_tex)(GLsizei, GLuint *);
+    void (*del_tex)(GLsizei, const GLuint *);
+    void (*tex_image)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+    void (*tex_parami)(GLenum, GLenum, GLint);
+    void (*tex_paramiv)(GLenum, GLenum, const GLint *);
+    void (*tex_envi)(GLenum, GLenum, GLint);
+    void (*get_tex_enviv)(GLenum, GLenum, GLint *);
+    const unsigned char *(*get_string)(GLenum);
+} gl;
+
+static GLuint off_fb, off_tex, off_depth;
+static int off_w, off_h;          // the frame, as the title asked for it
+static void *off_ctx;             // the context these objects belong to
+static int off_active;
+static struct present_rect off_rect;
+static int off_dh;                // the drawable's height at the last present
+
+static int load_gl(void)
+{
+    OES(gl.bind_fb, "glBindFramebufferOES", "glBindFramebuffer");
+    OES(gl.gen_fb, "glGenFramebuffersOES", "glGenFramebuffers");
+    OES(gl.del_fb, "glDeleteFramebuffersOES", "glDeleteFramebuffers");
+    OES(gl.gen_rb, "glGenRenderbuffersOES", "glGenRenderbuffers");
+    OES(gl.del_rb, "glDeleteRenderbuffersOES", "glDeleteRenderbuffers");
+    OES(gl.bind_rb, "glBindRenderbufferOES", "glBindRenderbuffer");
+    OES(gl.rb_storage, "glRenderbufferStorageOES", "glRenderbufferStorage");
+    OES(gl.fb_rb, "glFramebufferRenderbufferOES", "glFramebufferRenderbuffer");
+    OES(gl.fb_tex, "glFramebufferTexture2DOES", "glFramebufferTexture2D");
+    OES(gl.status, "glCheckFramebufferStatusOES", "glCheckFramebufferStatus");
+    OES(gl.draw_tex, "glDrawTexiOES", "glDrawTexiOES");
+    NEXT(gl.getiv, "glGetIntegerv");
+    NEXT(gl.viewport, "glViewport");
+    NEXT(gl.clear, "glClear");
+    NEXT(gl.clear_color, "glClearColor");
+    NEXT(gl.color_mask, "glColorMask");
+    NEXT(gl.enable, "glEnable");
+    NEXT(gl.disable, "glDisable");
+    NEXT(gl.is_enabled, "glIsEnabled");
+    NEXT(gl.active_tex, "glActiveTexture");
+    NEXT(gl.bind_tex, "glBindTexture");
+    NEXT(gl.gen_tex, "glGenTextures");
+    NEXT(gl.del_tex, "glDeleteTextures");
+    NEXT(gl.tex_image, "glTexImage2D");
+    NEXT(gl.tex_parami, "glTexParameteri");
+    NEXT(gl.tex_paramiv, "glTexParameteriv");
+    NEXT(gl.tex_envi, "glTexEnvi");
+    NEXT(gl.get_tex_enviv, "glGetTexEnviv");
+    NEXT(gl.get_string, "glGetString");
+    return gl.bind_fb && gl.gen_fb && gl.del_fb && gl.gen_rb && gl.del_rb && gl.bind_rb &&
+           gl.rb_storage && gl.fb_rb && gl.fb_tex && gl.status && gl.draw_tex && gl.getiv &&
+           gl.viewport && gl.clear && gl.clear_color && gl.color_mask && gl.enable &&
+           gl.disable && gl.is_enabled && gl.active_tex && gl.bind_tex && gl.gen_tex &&
+           gl.del_tex && gl.tex_image && gl.tex_parami && gl.tex_paramiv && gl.tex_envi &&
+           gl.get_tex_enviv && gl.get_string;
+}
+
+static int has_extension(const char *name)
+{
+    const char *ext = (const char *)gl.get_string(GL_EXTENSIONS);
+    const size_t n = strlen(name);
+    for (const char *p = ext; p && (p = strstr(p, name)); p += n)
+        if ((p == ext || p[-1] == ' ') && (p[n] == ' ' || p[n] == '\0'))
+            return 1;
+    return 0;
+}
+
+static void off_release(void)
+{
+    if (off_ctx && off_ctx == eglGetCurrentContext()) {
+        if (off_fb) gl.del_fb(1, &off_fb);
+        if (off_tex) gl.del_tex(1, &off_tex);
+        if (off_depth) gl.del_rb(1, &off_depth);
+    }
+    off_fb = off_tex = off_depth = 0;
+    off_active = 0;
+    off_ctx = NULL;
+}
+
+// Called by the SDL shim after a GL mode-set. Returns 1 when the title now
+// draws into a w x h framebuffer of its own, 0 when it draws to the card.
+int pdk_gl_begin(int w, int h);
+int pdk_gl_begin(int w, int h)
+{
+    if (getenv("PDK_GL_NO_OFFSCREEN") || w <= 0 || h <= 0 || w > 4096 || h > 4096)
+        return 0;
+    if (!load_gl()) {
+        fprintf(stderr, "[gles-shim] offscreen frame: GL entry points missing\n");
+        return 0;
+    }
+    void *ctx = eglGetCurrentContext();
+    if (!ctx)
+        return 0;
+    if (off_active && ctx == off_ctx && w == off_w && h == off_h) {
+        gl.bind_fb(GL_FRAMEBUFFER_OES, off_fb);
+        gl.viewport(0, 0, w, h);
+        return 1;
+    }
+    off_release();
+    if (!has_extension("GL_OES_framebuffer_object") || !has_extension("GL_OES_draw_texture")) {
+        fprintf(stderr, "[gles-shim] offscreen frame: no OES_framebuffer_object or OES_draw_texture\n");
+        return 0;
+    }
+
+    GLint saved_tex = 0;
+    gl.getiv(GL_TEXTURE_BINDING_2D, &saved_tex);
+    gl.gen_tex(1, &off_tex);
+    gl.bind_tex(GL_TEXTURE_2D, off_tex);
+    gl.tex_image(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    gl.tex_parami(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    gl.tex_parami(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl.tex_parami(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl.tex_parami(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    const GLint crop[4] = { 0, 0, w, h };
+    gl.tex_paramiv(GL_TEXTURE_2D, GL_TEXTURE_CROP_RECT_OES, crop);
+    gl.bind_tex(GL_TEXTURE_2D, (GLuint)saved_tex);
+
+    const int packed = has_extension("GL_OES_packed_depth_stencil");
+    gl.gen_rb(1, &off_depth);
+    gl.bind_rb(GL_RENDERBUFFER_OES, off_depth);
+    gl.rb_storage(GL_RENDERBUFFER_OES, packed ? GL_DEPTH24_STENCIL8_OES : GL_DEPTH_COMPONENT16_OES, w, h);
+    gl.bind_rb(GL_RENDERBUFFER_OES, 0);
+
+    gl.gen_fb(1, &off_fb);
+    gl.bind_fb(GL_FRAMEBUFFER_OES, off_fb);
+    gl.fb_tex(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, off_tex, 0);
+    gl.fb_rb(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, off_depth);
+    if (packed)
+        gl.fb_rb(GL_FRAMEBUFFER_OES, GL_STENCIL_ATTACHMENT_OES, GL_RENDERBUFFER_OES, off_depth);
+    const GLenum st = gl.status(GL_FRAMEBUFFER_OES);
+    off_ctx = ctx;
+    if (st != GL_FRAMEBUFFER_COMPLETE_OES) {
+        fprintf(stderr, "[gles-shim] offscreen frame %dx%d incomplete (0x%x), drawing to the card\n", w, h, st);
+        gl.bind_fb(GL_FRAMEBUFFER_OES, 0);
+        off_release();
+        return 0;
+    }
+    off_w = w;
+    off_h = h;
+    off_active = 1;
+    gl.viewport(0, 0, w, h);    // the default viewport is the card's size
+    gl.clear(GL_COLOR_BUFFER_BIT);
+    if (verbose())
+        fprintf(stderr, "[gles-shim] offscreen frame %dx%d (fb %u, %s)\n", w, h, off_fb,
+                packed ? "depth24+stencil8" : "depth16");
+    return 1;
+}
+
+// Draw the frame turned a quarter (its top at the drawable's left) as a
+// textured quad: glDrawTexiOES cannot turn. The texture state, the caps and the
+// framebuffer binding are the caller's; this saves and restores the rest it
+// touches: matrices, client arrays and their pointers, the array buffer.
+#define GL_FLOAT                     0x1406
+#define GL_TRIANGLE_STRIP            0x0005
+#define GL_MATRIX_MODE               0x0BA0
+#define GL_MODELVIEW                 0x1700
+#define GL_PROJECTION                0x1701
+#define GL_TEXTURE                   0x1702
+#define GL_VERTEX_ARRAY              0x8074
+#define GL_NORMAL_ARRAY              0x8075
+#define GL_COLOR_ARRAY               0x8076
+#define GL_TEXTURE_COORD_ARRAY       0x8078
+#define GL_POINT_SIZE_ARRAY_OES      0x8B9C
+#define GL_CLIENT_ACTIVE_TEXTURE     0x84E1
+#define GL_ARRAY_BUFFER              0x8892
+#define GL_ARRAY_BUFFER_BINDING      0x8894
+#define GL_VERTEX_ARRAY_BUFFER_BINDING        0x8896
+#define GL_TEXTURE_COORD_ARRAY_BUFFER_BINDING 0x889A
+#define GL_VERTEX_ARRAY_SIZE         0x807A
+#define GL_VERTEX_ARRAY_TYPE         0x807B
+#define GL_VERTEX_ARRAY_STRIDE       0x807C
+#define GL_VERTEX_ARRAY_POINTER      0x808E
+#define GL_TEXTURE_COORD_ARRAY_SIZE  0x8088
+#define GL_TEXTURE_COORD_ARRAY_TYPE  0x8089
+#define GL_TEXTURE_COORD_ARRAY_STRIDE 0x808A
+#define GL_TEXTURE_COORD_ARRAY_POINTER 0x8092
+#define GL_LIGHTING                  0x0B50
+
+static struct {
+    void (*matrix_mode)(GLenum);
+    void (*push)(void);
+    void (*pop)(void);
+    void (*identity)(void);
+    void (*client_active)(GLenum);
+    void (*enable_cs)(GLenum);
+    void (*disable_cs)(GLenum);
+    void (*bind_buffer)(GLenum, GLuint);
+    void (*vertex_ptr)(GLint, GLenum, GLsizei, const void *);
+    void (*texcoord_ptr)(GLint, GLenum, GLsizei, const void *);
+    void (*get_pointer)(GLenum, void **);
+    void (*draw_arrays)(GLenum, GLint, GLsizei);
+} q;
+
+static int load_quad(void)
+{
+    NEXT(q.matrix_mode, "glMatrixMode");
+    NEXT(q.push, "glPushMatrix");
+    NEXT(q.pop, "glPopMatrix");
+    NEXT(q.identity, "glLoadIdentity");
+    NEXT(q.client_active, "glClientActiveTexture");
+    NEXT(q.enable_cs, "glEnableClientState");
+    NEXT(q.disable_cs, "glDisableClientState");
+    NEXT(q.bind_buffer, "glBindBuffer");
+    NEXT(q.vertex_ptr, "glVertexPointer");
+    NEXT(q.texcoord_ptr, "glTexCoordPointer");
+    NEXT(q.get_pointer, "glGetPointerv");
+    NEXT(q.draw_arrays, "glDrawArrays");
+    return q.matrix_mode && q.push && q.pop && q.identity && q.client_active && q.enable_cs &&
+           q.disable_cs && q.bind_buffer && q.vertex_ptr && q.texcoord_ptr && q.get_pointer &&
+           q.draw_arrays;
+}
+
+static void draw_turned(int dw, int dh)
+{
+    if (!load_quad())
+        return;
+    // the rectangle in normalised device coordinates
+    const float x0 = 2.0f * (float)off_rect.x / (float)dw - 1.0f;
+    const float x1 = 2.0f * (float)(off_rect.x + off_rect.w) / (float)dw - 1.0f;
+    const float y0 = 2.0f * (float)off_rect.y / (float)dh - 1.0f;
+    const float y1 = 2.0f * (float)(off_rect.y + off_rect.h) / (float)dh - 1.0f;
+    // frame top (v = 1) at the left edge, frame left (u = 0) at the bottom
+    const float vert[8] = { x0, y0, x1, y0, x0, y1, x1, y1 };
+    const float uv[8] = { 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f };
+
+    GLint mode = GL_MODELVIEW, client = GL_TEXTURE0, abuf = 0;
+    gl.getiv(GL_MATRIX_MODE, &mode);
+    gl.getiv(GL_CLIENT_ACTIVE_TEXTURE, &client);
+    gl.getiv(GL_ARRAY_BUFFER_BINDING, &abuf);
+    static const GLenum mats[3] = { GL_PROJECTION, GL_MODELVIEW, GL_TEXTURE };
+    for (int i = 0; i < 3; i++) {
+        q.matrix_mode(mats[i]);
+        q.push();
+        q.identity();
+    }
+    q.client_active(GL_TEXTURE0);
+    static const GLenum arrays[] = { GL_VERTEX_ARRAY, GL_NORMAL_ARRAY, GL_COLOR_ARRAY,
+                                     GL_TEXTURE_COORD_ARRAY, GL_POINT_SIZE_ARRAY_OES };
+    unsigned char on[sizeof(arrays) / sizeof(arrays[0])];
+    for (size_t i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++)
+        on[i] = gl.is_enabled(arrays[i]);
+    GLint vsize = 4, vtype = GL_FLOAT, vstride = 0, vbuf = 0, tsize = 4, ttype = GL_FLOAT,
+          tstride = 0, tbuf = 0;
+    void *vptr = NULL, *tptr = NULL;
+    gl.getiv(GL_VERTEX_ARRAY_SIZE, &vsize);
+    gl.getiv(GL_VERTEX_ARRAY_TYPE, &vtype);
+    gl.getiv(GL_VERTEX_ARRAY_STRIDE, &vstride);
+    gl.getiv(GL_VERTEX_ARRAY_BUFFER_BINDING, &vbuf);
+    q.get_pointer(GL_VERTEX_ARRAY_POINTER, &vptr);
+    gl.getiv(GL_TEXTURE_COORD_ARRAY_SIZE, &tsize);
+    gl.getiv(GL_TEXTURE_COORD_ARRAY_TYPE, &ttype);
+    gl.getiv(GL_TEXTURE_COORD_ARRAY_STRIDE, &tstride);
+    gl.getiv(GL_TEXTURE_COORD_ARRAY_BUFFER_BINDING, &tbuf);
+    q.get_pointer(GL_TEXTURE_COORD_ARRAY_POINTER, &tptr);
+    const unsigned char lit = gl.is_enabled(GL_LIGHTING);
+    if (lit) gl.disable(GL_LIGHTING);
+
+    q.bind_buffer(GL_ARRAY_BUFFER, 0);
+    for (size_t i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++)
+        if (on[i]) q.disable_cs(arrays[i]);
+    q.enable_cs(GL_VERTEX_ARRAY);
+    q.enable_cs(GL_TEXTURE_COORD_ARRAY);
+    q.vertex_ptr(2, GL_FLOAT, 0, vert);
+    q.texcoord_ptr(2, GL_FLOAT, 0, uv);
+    q.draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    q.bind_buffer(GL_ARRAY_BUFFER, (GLuint)vbuf);
+    q.vertex_ptr(vsize, (GLenum)vtype, vstride, vptr);
+    q.bind_buffer(GL_ARRAY_BUFFER, (GLuint)tbuf);
+    q.texcoord_ptr(tsize, (GLenum)ttype, tstride, tptr);
+    q.bind_buffer(GL_ARRAY_BUFFER, (GLuint)abuf);
+    q.disable_cs(GL_VERTEX_ARRAY);
+    q.disable_cs(GL_TEXTURE_COORD_ARRAY);
+    for (size_t i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++)
+        if (on[i]) q.enable_cs(arrays[i]);
+    q.client_active((GLenum)client);
+    if (lit) gl.enable(GL_LIGHTING);
+    for (int i = 2; i >= 0; i--) {
+        q.matrix_mode(mats[i]);
+        q.pop();
+    }
+    q.matrix_mode((GLenum)mode);
+}
+
+// Draw the frame onto the card. Called by the SDL shim before every swap.
+void pdk_gl_present(void);
+void pdk_gl_present(void)
+{
+    if (!off_active || off_ctx != eglGetCurrentContext())
+        return;
+    int dw = 0, dh = 0;
+    if (!drawable_size(&dw, &dh) || present_fit(off_w, off_h, dw, dh, !getenv("PDK_GL_NO_ROTATE"), &off_rect) < 0)
+        return;
+    off_dh = dh;
+
+    // everything below is put back as it was: the title knows nothing of this
+    static const GLenum caps[] = { 0x0BE2 /* BLEND */, 0x0BC0 /* ALPHA_TEST */,
+        0x0B71 /* DEPTH_TEST */, 0x0B90 /* STENCIL_TEST */, 0x0C11 /* SCISSOR_TEST */,
+        0x0B60 /* FOG */, 0x0BF2 /* COLOR_LOGIC_OP */, 0x809E /* SAMPLE_ALPHA_TO_COVERAGE */,
+        // Mesa draws glDrawTexiOES as a quad, which culling and user clip planes
+        // still reach: Shrek Kart HD leaves CULL_FACE on and the card stayed black
+        0x0B44 /* CULL_FACE */, 0x8037 /* POLYGON_OFFSET_FILL */,
+        0x3000, 0x3001, 0x3002, 0x3003, 0x3004, 0x3005 /* CLIP_PLANE0..5 */ };
+    unsigned char was[sizeof(caps) / sizeof(caps[0])];
+    for (size_t i = 0; i < sizeof(caps) / sizeof(caps[0]); i++) {
+        was[i] = gl.is_enabled(caps[i]);
+        if (was[i]) gl.disable(caps[i]);
+    }
+    GLint vp[4], active = GL_TEXTURE0, units = 1, mask[4];
+    float cc[4];
+    gl.getiv(GL_VIEWPORT, vp);
+    gl.getiv(GL_ACTIVE_TEXTURE, &active);
+    gl.getiv(GL_MAX_TEXTURE_UNITS, &units);
+    gl.getiv(GL_COLOR_WRITEMASK, mask);
+    {
+        void (*getfv)(GLenum, float *) = NULL;
+        NEXT(getfv, "glGetFloatv");
+        if (getfv) getfv(GL_COLOR_CLEAR_VALUE, cc); else cc[0] = cc[1] = cc[2] = cc[3] = 0.0f;
+    }
+    if (units > 8) units = 8;
+    unsigned char tex_on[8];
+    GLint tex0 = 0, env0 = GL_REPLACE;
+    for (GLint u = 0; u < units; u++) {
+        gl.active_tex(GL_TEXTURE0 + (GLenum)u);
+        tex_on[u] = gl.is_enabled(GL_TEXTURE_2D);
+        if (u == 0) {
+            gl.getiv(GL_TEXTURE_BINDING_2D, &tex0);
+            gl.get_tex_enviv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, &env0);
+            if (!tex_on[u]) gl.enable(GL_TEXTURE_2D);
+        } else if (tex_on[u]) {
+            gl.disable(GL_TEXTURE_2D);
+        }
+    }
+    gl.active_tex(GL_TEXTURE0);
+
+    // debugging aid: at the 60th frame, what is in the frame and what reached the card
+    static unsigned presented;
+    const int probe = verbose() && ++presented == 60;
+    void (*readpx)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *) = NULL;
+    GLenum (*geterr)(void) = NULL;
+    if (probe) {
+        NEXT(readpx, "glReadPixels");
+        NEXT(geterr, "glGetError");
+        unsigned char px[4] = { 0, 0, 0, 0 };
+        if (geterr) while (geterr()) {}
+        if (readpx) readpx(off_w / 2, off_h / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        GLint bound = -1;
+        gl.getiv(GL_FRAMEBUFFER_BINDING_OES, &bound);
+        fprintf(stderr, "[gles-shim] frame 60: bound fb %d (ours %u), centre of frame %u,%u,%u,%u\n",
+                bound, off_fb, px[0], px[1], px[2], px[3]);
+    }
+
+    gl.bind_fb(GL_FRAMEBUFFER_OES, 0);
+    gl.viewport(0, 0, dw, dh);
+    gl.color_mask(1, 1, 1, 1);
+    gl.clear_color(0.0f, 0.0f, 0.0f, 1.0f);
+    gl.clear(GL_COLOR_BUFFER_BIT);
+    // keep the card opaque: the compositor would show a title's alpha through it
+    gl.color_mask(1, 1, 1, 0);
+    gl.bind_tex(GL_TEXTURE_2D, off_tex);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    if (off_rect.rotated)
+        draw_turned(dw, dh);
+    else
+        gl.draw_tex(off_rect.x, off_rect.y, 0, off_rect.w, off_rect.h);
+    if (probe) {
+        const GLenum e = geterr ? geterr() : 0;
+        unsigned char px[4] = { 0, 0, 0, 0 };
+        if (readpx) readpx(dw / 2, dh / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        fprintf(stderr, "[gles-shim] frame 60: drew %dx%d at %d,%d size %dx%d on %dx%d, error 0x%x, "
+                "centre of card %u,%u,%u,%u\n", off_w, off_h, off_rect.x, off_rect.y, off_rect.w,
+                off_rect.h, dw, dh, e, px[0], px[1], px[2], px[3]);
+    }
+
+    gl.bind_fb(GL_FRAMEBUFFER_OES, off_fb);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, env0);
+    gl.bind_tex(GL_TEXTURE_2D, (GLuint)tex0);
+    for (GLint u = 0; u < units; u++) {
+        gl.active_tex(GL_TEXTURE0 + (GLenum)u);
+        if (tex_on[u]) gl.enable(GL_TEXTURE_2D); else gl.disable(GL_TEXTURE_2D);
+    }
+    gl.active_tex((GLenum)active);
+    gl.clear_color(cc[0], cc[1], cc[2], cc[3]);
+    gl.color_mask((unsigned char)mask[0], (unsigned char)mask[1], (unsigned char)mask[2],
+                  (unsigned char)mask[3]);
+    gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+    for (size_t i = 0; i < sizeof(caps) / sizeof(caps[0]); i++)
+        if (was[i]) gl.enable(caps[i]);
+}
+
+// A touch at window point (wx, wy) in the title's frame, for the SDL shim.
+// Returns 1 with *fx, *fy set while the frame is presented, 0 otherwise.
+int pdk_gl_map_point(int wx, int wy, int *fx, int *fy);
+int pdk_gl_map_point(int wx, int wy, int *fx, int *fy)
+{
+    if (!off_active || off_dh <= 0)
+        return 0;
+    return present_map_point(&off_rect, off_w, off_h, off_dh, wx, wy, fx, fy) >= 0;
+}
+
+// The title's framebuffer 0 is ours.
+void glBindFramebufferOES(GLenum target, GLuint fb)
+{
+    static void (*fn)(GLenum, GLuint);
+    if (!fn) fn = (void (*)(GLenum, GLuint))resolve("glBindFramebufferOES", "glBindFramebuffer");
+    if (!fn) return;
+    fn(target, (fb == 0 && off_active) ? off_fb : fb);
+}
+
+void glGetIntegerv(GLenum pname, GLint *params)
+{
+    static void (*fn)(GLenum, GLint *);
+    if (!fn) fn = (void (*)(GLenum, GLint *))dlsym(RTLD_NEXT, "glGetIntegerv");
+    if (!fn) return;
+    fn(pname, params);
+    if (pname == GL_FRAMEBUFFER_BINDING_OES && off_active && params && (GLuint)*params == off_fb)
+        *params = 0;
+}
+
+// The frame's size on the card, for scaling relative motion. 1 while presented.
+int pdk_gl_frame_size(int *w, int *h);
+int pdk_gl_frame_size(int *w, int *h)
+{
+    if (!off_active || off_rect.w <= 0 || off_rect.h <= 0)
+        return 0;
+    if (w) *w = off_rect.w;
+    if (h) *h = off_rect.h;
+    return 1;
 }

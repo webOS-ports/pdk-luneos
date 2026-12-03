@@ -122,6 +122,16 @@ export SDL12COMPAT_OPENGL_SCALING="${SDL12COMPAT_OPENGL_SCALING:-1}"
 # that is ld-linux.so.3, and every title then reports appId=unknown.
 export PDK_APP_DIR="$APPDIR"
 
+# The devices the catalogue sold the title for, from the metadata.json the
+# store put in the package ({"version":1,"devices":[101]}): 101 is on the Pre
+# titles, 701 on the TouchPad ones. The SDL shim gives a title the screen of
+# the one device it was made for, whatever mode it asks for (Driver HD asks
+# for 1024x768 and draws only a 320x480 layout). Most titles have no such file.
+if [ -z "$PDK_DEVICES" ] && [ -f "$APPDIR/metadata.json" ]; then
+    PDK_DEVICES=$(tr -d ' \n' < "$APPDIR/metadata.json" | sed -n 's/.*"devices":\[\([0-9,]*\)\].*/\1/p')
+fi
+export PDK_DEVICES
+
 export LP_NUM_THREADS PDK_SCREEN_WIDTH PDK_SCREEN_HEIGHT
 
 if [ -n "$PDK_DEBUG" ]; then

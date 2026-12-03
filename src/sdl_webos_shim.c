@@ -15,6 +15,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <dlfcn.h>
+#include "present_geom.h"
 
 #define SDL_OPENGL       0x00000002
 #define SDL_OPENGLES     0x00000040   // Palm addition
@@ -30,6 +31,8 @@ typedef struct SDL_Surface {
     uint16_t  pitch;        // 0x10
     void     *pixels;       // 0x14
     int       offset;       // 0x18
+    void     *hwdata;       // 0x1c (sdl12-compat: its SDL2 surface)
+    struct { int16_t x, y; uint16_t w, h; } clip_rect;  // 0x20
 } SDL_Surface;
 
 // stock SDL 1.2 entry points, resolved from sdl12-compat at load time
@@ -170,6 +173,18 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     if (flags & SDL_OPENGL)
         request_gles_profile();
 
+    // A GL title that links our libGLES_CM draws into a framebuffer of exactly the
+    // size it asks for (pdk_gl_begin, in the GLES shim), which is presented on the
+    // card at one scale. It gets its own mode then, unclamped: Driver HD asks for
+    // 1024x768, and given the clamped 720x1612 it falls back to a 320x480 layout
+    // in one corner. The window itself is made fullscreen so it fills the card.
+    int (*gl_begin)(int, int) = NULL;
+    if ((flags & SDL_OPENGL) && !getenv("PDK_GL_NO_OFFSCREEN")) {
+        void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_begin");
+        memcpy(&gl_begin, &sym, sizeof(gl_begin));
+    }
+    int asked_w, asked_h;
+
     {
         int sw = 0, sh = 0;
         SDL_WebOsHookGetDisplayRect(NULL, NULL, &sw, &sh);
@@ -187,7 +202,26 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         // for 1920x1080 on a 1024x768 screen). Palm's SDL clamped to the device;
         // SDL2 fails the request and returns NULL, and callers that do not check
         // dereference it and die. Clamp so they get a usable surface instead.
-        if (!getenv("PDK_NO_CLAMP") && sw > 0 && sh > 0 && (w > sw || h > sh)) {
+        if (gl_begin) {
+            const int rw = w, rh = h;
+            present_palm_frame(getenv("PDK_DEVICES"), &w, &h);
+            if (w != rw || h != rh)
+                TRACE("SetVideoMode: %dx%d asked, %dx%d given (devices %s)", rw, rh, w, h,
+                      getenv("PDK_DEVICES") ? getenv("PDK_DEVICES") : "unknown");
+        }
+        asked_w = w;
+        asked_h = h;
+        if (gl_begin && sw > 0 && sh > 0) {
+            // The window is a plain one at the display's size, which the compositor
+            // configures to the card (720x1390 on a Brax3). A fullscreen window
+            // instead gets a buffer the size of the panel, which the compositor
+            // then squeezes into the card, 14% flatter. The title is told its own
+            // size below, and draws into a framebuffer of that size.
+            TRACE("SetVideoMode: %dx%d GL title, own framebuffer, %dx%d window", w, h, sw, sh);
+            flags &= ~(uint32_t)SDL_FULLSCREEN;
+            w = sw;
+            h = sh;
+        } else if (!getenv("PDK_NO_CLAMP") && sw > 0 && sh > 0 && (w > sw || h > sh)) {
             TRACE("SetVideoMode: clamping oversized %dx%d -> %dx%d", w, h, sw, sh);
             w = sw;
             h = sh;
@@ -206,7 +240,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         //
         // Only for windowed modes that are genuinely smaller than the panel, so a
         // title that already matches the display is untouched.
-        if (!getenv("PDK_NO_UPSCALE") && !(flags & SDL_FULLSCREEN)
+        if (!gl_begin && !getenv("PDK_NO_UPSCALE") && !(flags & SDL_FULLSCREEN)
             && sw > 0 && sh > 0 && w > 0 && h > 0 && (w < sw || h < sh)) {
             TRACE("SetVideoMode: upscaling %dx%d to fill %dx%d (fullscreen)",
                   w, h, sw, sh);
@@ -251,6 +285,30 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 
     TRACE("SetVideoMode(%d,%d,%d,0x%x)", w, h, bpp, flags);
     SDL_Surface *s = real(w, h, bpp, flags);
+    if (gl_begin && s) {
+        if (gl_begin(asked_w, asked_h)) {
+            // what the title asked for, which is what it draws into; a GL surface
+            // has no pixels, so only the size it reports changes
+            s->w = asked_w;
+            s->h = asked_h;
+            s->clip_rect.x = 0;
+            s->clip_rect.y = 0;
+            s->clip_rect.w = (uint16_t)asked_w;
+            s->clip_rect.h = (uint16_t)asked_h;
+            TRACE("  -> drawing into its own %dx%d framebuffer", asked_w, asked_h);
+        } else {
+            TRACE("  -> no framebuffer of its own: viewport scaling of %dx%d", asked_w, asked_h);
+        }
+        // Either way the title's own size is what touches map to and, without a
+        // framebuffer of its own, what the GLES shim scales viewports from.
+        char buf[16];
+        snprintf(buf, sizeof buf, "%d", asked_w);
+        setenv("PDK_GL_MODE_WIDTH", buf, 1);
+        snprintf(buf, sizeof buf, "%d", asked_h);
+        setenv("PDK_GL_MODE_HEIGHT", buf, 1);
+        pdkshim_mode_w = asked_w;
+        pdkshim_mode_h = asked_h;
+    }
     if (s) { cached = s; c_w = w; c_h = h; c_bpp = bpp; c_flags = flags; }
 
     // Diagnostic only. Checked and ruled out as the cause of the FIFA/NFS SIGFPE:
@@ -352,7 +410,15 @@ static void fix_event_coords(void *ev)
         // xrel,yrel follow x,y as Sint16; scale them by the same ratio so drags
         // move by the distance the game expects.
         int sw = 0, sh = 0;
-        SDL_WebOsHookGetDisplayRect(NULL, NULL, &sw, &sh);
+        static int (*frame_size)(int *, int *);
+        static int frame_probed;
+        if (!frame_probed) {
+            frame_probed = 1;
+            void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_frame_size");
+            memcpy(&frame_size, &sym, sizeof(frame_size));
+        }
+        if (!frame_size || !frame_size(&sw, &sh))
+            SDL_WebOsHookGetDisplayRect(NULL, NULL, &sw, &sh);
         short xrel = (short)((unsigned)b[8] | ((unsigned)b[9] << 8));
         short yrel = (short)((unsigned)b[10] | ((unsigned)b[11] << 8));
         if (sw > 0 && sh > 0) {
@@ -659,6 +725,24 @@ static int scale_mouse(int *x, int *y)
     int sw = 0, sh = 0;
     if (getenv("PDK_NO_INPUT_SCALE")) return 0;
     if (pdkshim_mode_w <= 0 || pdkshim_mode_h <= 0) return 0;
+
+    // A GL title drawing into its own framebuffer: map through the rectangle the
+    // GLES shim draws that frame into, so a touch lands where the picture is.
+    static int (*gl_map)(int, int, int *, int *);
+    static int gl_map_probed;
+    if (!gl_map_probed) {
+        gl_map_probed = 1;
+        void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_map_point");
+        memcpy(&gl_map, &sym, sizeof(gl_map));
+    }
+    if (gl_map) {
+        int wx = 0, wy = 0, fx = 0, fy = 0;
+        if (sdl2_mouse_state(&wx, &wy) >= 0 && gl_map(wx, wy, &fx, &fy)) {
+            if (x) *x = fx;
+            if (y) *y = fy;
+            return 1;
+        }
+    }
     SDL_WebOsHookGetDisplayRect(NULL, NULL, &sw, &sh);
     if (sw <= 0 || sh <= 0) return 0;
     if (sw == pdkshim_mode_w && sh == pdkshim_mode_h) return 0;  // nothing to map
@@ -868,4 +952,26 @@ void SDL_JoystickUpdate(void)
 {
     void (*real)(void) = (void (*)(void))dlsym(RTLD_NEXT, "SDL_JoystickUpdate");
     if (real) real();
+}
+
+// ------------------------------------------------------------ SDL_GL_SwapBuffers
+//
+// A GL title drawing into its own framebuffer (see SDL_SetVideoMode) has its
+// frame put on the card by the GLES shim just before the swap.
+void SDL_GL_SwapBuffers(void)
+{
+    static void (*real)(void);
+    static void (*present)(void);
+    static int probed;
+    if (!probed) {
+        probed = 1;
+        void *sym = dlsym(RTLD_NEXT, "SDL_GL_SwapBuffers");
+        memcpy(&real, &sym, sizeof(real));
+        sym = dlsym(RTLD_DEFAULT, "pdk_gl_present");
+        memcpy(&present, &sym, sizeof(present));
+    }
+    if (present)
+        present();
+    if (real)
+        real();
 }
