@@ -29,6 +29,13 @@ shift 2 2>/dev/null || true   # anything left is for the game itself
 BINDIR=$(dirname "$BIN")
 BINNAME=$(basename "$BIN")
 if [ "$BINDIR" != "." ]; then cd "$APPDIR/$BINDIR" || exit 1; else cd "$APPDIR" || exit 1; fi
+# The game is started by its absolute path, so that is its argv[0], as on
+# webOS. Titles build their data paths from it: Modern Combat: Sandstorm swaps
+# its own name in argv[0] for "content/", chdirs there and then prefixes every
+# file with the result. From "./Sandstorm" that prefix is relative to the
+# directory it just entered, so it looks for content/content/data/Res.array
+# and crashes on the missing file.
+ARGV0="$PWD/$BINNAME"
 
 # Screen size. Most titles ask for 0x0 ("native") and the SDL shim resolves it;
 # a few insist on their own. Override per app with PDK_SCREEN_* in the environment.
@@ -289,9 +296,9 @@ case "$NATIVE_OK" in
         # it off) can only be run through the loader, as before.
         INTERP=$(readlink -f /lib/ld-linux.so.3 2>/dev/null)
         if [ -x "./$BINNAME" ] && [ -n "$INTERP" ] && [ "$INTERP" = "$(readlink -f "$LOADER")" ]; then
-            exec "./$BINNAME" "$@"
+            exec "$ARGV0" "$@"
         fi
-        exec "$LOADER" --library-path "$LD_LIBRARY_PATH" "./$BINNAME" "$@"
+        exec "$LOADER" --library-path "$LD_LIBRARY_PATH" "$ARGV0" "$@"
     fi
     echo "pdk-run: no loader in $SYSROOT, falling back to emulation" >&2
     ;;
@@ -312,4 +319,4 @@ QEMU=$(find_qemu) || {
 exec "$QEMU" -L "$SYSROOT" \
     -E LD_LIBRARY_PATH="$LIBPATH" \
     ${PDK_PRELOAD:+-E LD_PRELOAD=$PDK_PRELOAD} \
-    "./$BINNAME" "$@"
+    "$ARGV0" "$@"
