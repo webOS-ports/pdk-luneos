@@ -377,10 +377,10 @@ PDL_Err PDL_GetScreenMetrics(PDL_ScreenMetrics *outMetrics)
     if (ws) w = atoi(ws);
     if (hs) h = atoi(hs);
     if (ds) dpi = atoi(ds);
-    // A title sold for one device only draws into that device's screen (the SDL
+    // A title made for one device only draws into that device's screen (the SDL
     // shim gives its GL surface that size), so report the same screen here.
     if (!getenv("PDK_GL_NO_OFFSCREEN"))
-        present_device_screen(getenv("PDK_DEVICES"), &w, &h);
+        present_device_screen(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h);
 
     outMetrics->horizontalPixels = w;
     outMetrics->verticalPixels   = h;

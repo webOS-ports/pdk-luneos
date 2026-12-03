@@ -132,6 +132,21 @@ if [ -z "$PDK_DEVICES" ] && [ -f "$APPDIR/metadata.json" ]; then
 fi
 export PDK_DEVICES
 
+# Without that file, Rovio's titles name the screen they were made for in the
+# one folder their fonts ship in (data/fonts/480x320, 1024x768_palmhd), and
+# look for their art by the screen they are told: Angry Birds HD, told the
+# BraX3's panel, looks for an 864x480 set and quits. The shims give such a title
+# that screen (see present_device_screen).
+if [ -z "$PDK_DEVICES" ] && [ -z "$PDK_ART_SCREEN" ]; then
+    n=0
+    for d in "$APPDIR"/data/fonts/[0-9]*x[0-9]*; do
+        [ -d "$d" ] && { n=$((n + 1)); art=${d##*/}; }
+    done
+    [ "$n" = 1 ] && PDK_ART_SCREEN=$art
+    unset n d art
+fi
+export PDK_ART_SCREEN
+
 export LP_NUM_THREADS PDK_SCREEN_WIDTH PDK_SCREEN_HEIGHT
 
 if [ -n "$PDK_DEBUG" ]; then

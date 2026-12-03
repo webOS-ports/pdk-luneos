@@ -636,7 +636,7 @@ int pdk_gl_begin(int w, int h)
     return 1;
 }
 
-// Draw the frame turned a quarter (its top at the drawable's left) as a
+// Draw the frame turned a quarter (its top at the drawable's right) as a
 // textured quad: glDrawTexiOES cannot turn. The texture state, the caps and the
 // framebuffer binding are the caller's; this saves and restores the rest it
 // touches: matrices, client arrays and their pointers, the array buffer.
@@ -711,7 +711,9 @@ static void draw_turned(int dw, int dh)
     const float y1 = 2.0f * (float)(off_rect.y + off_rect.h) / (float)dh - 1.0f;
     // frame top (v = 1) at the left edge, frame left (u = 0) at the bottom
     const float vert[8] = { x0, y0, x1, y0, x0, y1, x1, y1 };
-    const float uv[8] = { 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f };
+    // drawable bottom left, bottom right, top left, top right: the frame's
+    // bottom right, top right, bottom left, top left (texture v runs up)
+    const float uv[8] = { 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
 
     GLint mode = GL_MODELVIEW, client = GL_TEXTURE0, abuf = 0;
     gl.getiv(GL_MATRIX_MODE, &mode);

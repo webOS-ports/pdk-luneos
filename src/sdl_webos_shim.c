@@ -204,10 +204,11 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         // dereference it and die. Clamp so they get a usable surface instead.
         if (gl_begin) {
             const int rw = w, rh = h;
-            present_palm_frame(getenv("PDK_DEVICES"), &w, &h);
+            present_palm_frame(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h);
             if (w != rw || h != rh)
-                TRACE("SetVideoMode: %dx%d asked, %dx%d given (devices %s)", rw, rh, w, h,
-                      getenv("PDK_DEVICES") ? getenv("PDK_DEVICES") : "unknown");
+                TRACE("SetVideoMode: %dx%d asked, %dx%d given (devices %s, art %s)", rw, rh, w, h,
+                      getenv("PDK_DEVICES") ? getenv("PDK_DEVICES") : "-",
+                      getenv("PDK_ART_SCREEN") ? getenv("PDK_ART_SCREEN") : "-");
         }
         asked_w = w;
         asked_h = h;

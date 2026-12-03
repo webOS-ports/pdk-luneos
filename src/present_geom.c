@@ -49,12 +49,12 @@ int present_map_point(const struct present_rect *r, int mw, int mh, int dh,
     const long top = (long)dh - ((long)r->y + r->h);
     const long ox = (long)wx - r->x, oy = (long)wy - top;
     const int on = ox >= 0 && oy >= 0 && ox < r->w && oy < r->h;
-    // the frame's own axes: turned, its x runs up the drawable from the bottom
-    // of the rectangle and its y across from the left
+    // the frame's own axes: turned, its x runs down the drawable from the top
+    // of the rectangle and its y across from the right
     long ax, ay, aw, ah;
     if (r->rotated) {
-        ax = (long)r->h - 1 - oy;
-        ay = ox;
+        ax = oy;
+        ay = (long)r->w - 1 - ox;
         aw = r->h;
         ah = r->w;
     } else {
@@ -70,7 +70,36 @@ int present_map_point(const struct present_rect *r, int mw, int mh, int dh,
     return on;
 }
 
-int present_device_screen(const char *devices, int *w, int *h)
+// "WxH", alone or before an underscore, each side 1..4096
+static int parse_screen(const char *s, int *w, int *h)
+{
+    int v[2] = { 0, 0 };
+    for (int i = 0; i < 2; i++) {
+        if (!s || *s < '0' || *s > '9')
+            return 0;
+        while (*s >= '0' && *s <= '9') {
+            v[i] = v[i] * 10 + (*s - '0');
+            if (v[i] > 4096)
+                return 0;
+            s++;
+        }
+        if (i == 0 && *s++ != 'x')
+            return 0;
+    }
+    if ((*s && *s != '_') || v[0] < 1 || v[1] < 1)
+        return 0;
+    const int lo = v[0] < v[1] ? v[0] : v[1], hi = v[0] < v[1] ? v[1] : v[0];
+    if (hi <= 480) {   // a phone: upright
+        *w = lo;
+        *h = hi;
+    } else {           // the tablet: on its side
+        *w = hi;
+        *h = lo;
+    }
+    return 1;
+}
+
+int present_device_screen(const char *devices, const char *art, int *w, int *h)
 {
     if (!w || !h)
         return 0;
@@ -99,12 +128,12 @@ int present_device_screen(const char *devices, int *w, int *h)
         *h = 480;
         return 1;
     }
-    return 0;
+    return !touchpad && !other && parse_screen(art, w, h);
 }
 
-void present_palm_frame(const char *devices, int *w, int *h)
+void present_palm_frame(const char *devices, const char *art, int *w, int *h)
 {
-    if (!w || !h || present_device_screen(devices, w, h))
+    if (!w || !h || present_device_screen(devices, art, w, h))
         return;
     if ((*w == 480 || *w == 400) && *h == 320) {
         const int t = *w;

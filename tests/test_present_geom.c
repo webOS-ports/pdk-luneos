@@ -98,16 +98,16 @@ static void test_map(void)
 static void test_map_turned(void)
 {
     // 1024x768 turned on 720x1390: 720 wide, 960 high, top at window row 215.
-    // The frame's top is at the card's left, its left edge at the card's bottom.
+    // The frame's top is at the card's right, its left edge at the card's top.
     struct present_rect r;
     present_fit(1024, 768, 720, 1390, 1, &r);
-    CHECK(point_is(&r, 1024, 768, 1390, 0, 1174, 1, 0, 0));        // frame top left: card bottom left
-    CHECK(point_is(&r, 1024, 768, 1390, 0, 215, 1, 1023, 0));      // frame top right: card top left
-    CHECK(point_is(&r, 1024, 768, 1390, 719, 1174, 1, 0, 767));    // frame bottom left: card bottom right
-    CHECK(point_is(&r, 1024, 768, 1390, 719, 215, 1, 1023, 767));  // frame bottom right: card top right
-    CHECK(point_is(&r, 1024, 768, 1390, 360, 695, 1, 511, 384));   // centre
-    CHECK(point_is(&r, 1024, 768, 1390, 360, 50, 0, 1023, 384));   // top bar: clamped
-    CHECK(point_is(&r, 1024, 768, 1390, 360, 1300, 0, 0, 384));    // bottom bar
+    CHECK(point_is(&r, 1024, 768, 1390, 719, 215, 1, 0, 0));       // frame top left: card top right
+    CHECK(point_is(&r, 1024, 768, 1390, 719, 1174, 1, 1023, 0));   // frame top right: card bottom right
+    CHECK(point_is(&r, 1024, 768, 1390, 0, 215, 1, 0, 767));       // frame bottom left: card top left
+    CHECK(point_is(&r, 1024, 768, 1390, 0, 1174, 1, 1023, 767));   // frame bottom right: card bottom left
+    CHECK(point_is(&r, 1024, 768, 1390, 360, 695, 1, 512, 383));   // centre
+    CHECK(point_is(&r, 1024, 768, 1390, 360, 50, 0, 0, 383));      // top bar: clamped
+    CHECK(point_is(&r, 1024, 768, 1390, 360, 1300, 0, 1023, 383)); // bottom bar
 }
 
 static void test_map_refusals(void)
@@ -126,7 +126,7 @@ static void test_map_refusals(void)
 static int frame_is(const char *devices, int w, int h, int ww, int wh)
 {
     int x = w, y = h;
-    present_palm_frame(devices, &x, &y);
+    present_palm_frame(devices, NULL, &x, &y);
     if (x == ww && y == wh)
         return 1;
     printf("    devices %s, %dx%d -> %dx%d, want %dx%d\n", devices ? devices : "NULL", w, h, x, y,
@@ -153,21 +153,60 @@ static void test_palm_frame(void)
     CHECK(frame_is("", 480, 320, 320, 480));
     CHECK(frame_is("x,701,", 10, 10, 1024, 768));     // junk around an id
     CHECK(frame_is("99999999999999999999", 10, 10, 10, 10));
-    present_palm_frame("101", NULL, NULL);            // no crash
+    present_palm_frame("101", NULL, NULL, NULL);            // no crash
 }
 
 static void test_device_screen(void)
 {
     int w = 7, h = 9;
-    CHECK(present_device_screen("701", &w, &h) == 1 && w == 1024 && h == 768);
+    CHECK(present_device_screen("701", NULL, &w, &h) == 1 && w == 1024 && h == 768);
     w = 7; h = 9;
-    CHECK(present_device_screen("101", &w, &h) == 1 && w == 320 && h == 480);
+    CHECK(present_device_screen("101", NULL, &w, &h) == 1 && w == 320 && h == 480);
     w = 7; h = 9;
-    CHECK(present_device_screen("101,701", &w, &h) == 0 && w == 7 && h == 9);
-    CHECK(present_device_screen("101,103", &w, &h) == 0 && w == 7 && h == 9);
-    CHECK(present_device_screen(NULL, &w, &h) == 0 && w == 7 && h == 9);
-    CHECK(present_device_screen("", &w, &h) == 0 && w == 7 && h == 9);
-    CHECK(present_device_screen("701", NULL, &h) == 0 && h == 9);
+    CHECK(present_device_screen("101,701", NULL, &w, &h) == 0 && w == 7 && h == 9);
+    CHECK(present_device_screen("101,103", NULL, &w, &h) == 0 && w == 7 && h == 9);
+    CHECK(present_device_screen(NULL, NULL, &w, &h) == 0 && w == 7 && h == 9);
+    CHECK(present_device_screen("", NULL, &w, &h) == 0 && w == 7 && h == 9);
+    CHECK(present_device_screen("701", NULL, NULL, &h) == 0 && h == 9);
+}
+
+static int art_is(const char *devices, const char *art, int want, int ww, int wh)
+{
+    int w = 7, h = 9;
+    const int got = present_device_screen(devices, art, &w, &h);
+    if (got == want && w == ww && h == wh)
+        return 1;
+    printf("    devices %s art %s -> %d %dx%d, want %d %dx%d\n", devices ? devices : "NULL",
+           art ? art : "NULL", got, w, h, want, ww, wh);
+    return 0;
+}
+
+static void test_art_screen(void)
+{
+    CHECK(art_is(NULL, "480x320", 1, 320, 480));           // Angry Birds: a Pre
+    CHECK(art_is(NULL, "400x320", 1, 320, 400));           // ... Pixi
+    CHECK(art_is(NULL, "1024x768_palmhd", 1, 1024, 768));  // ... HD: the TouchPad
+    CHECK(art_is("", "320x480", 1, 320, 480));
+    CHECK(art_is(NULL, "768x1024", 1, 1024, 768));
+    CHECK(art_is(NULL, "480x481", 1, 481, 480));           // past a phone's size
+    CHECK(art_is("701", "480x320", 1, 1024, 768));         // the devices list wins
+    CHECK(art_is("101,701", "480x320", 0, 7, 9));          // ... even when it says nothing
+    CHECK(art_is(NULL, NULL, 0, 7, 9));
+    CHECK(art_is(NULL, "", 0, 7, 9));
+    CHECK(art_is(NULL, "480", 0, 7, 9));
+    CHECK(art_is(NULL, "480x", 0, 7, 9));
+    CHECK(art_is(NULL, "x320", 0, 7, 9));
+    CHECK(art_is(NULL, "480y320", 0, 7, 9));
+    CHECK(art_is(NULL, "480x320x2", 0, 7, 9));
+    CHECK(art_is(NULL, "480x320lite", 0, 7, 9));
+    CHECK(art_is(NULL, "0x320", 0, 7, 9));
+    CHECK(art_is(NULL, "480x0", 0, 7, 9));
+    CHECK(art_is(NULL, "4097x320", 0, 7, 9));
+    CHECK(art_is(NULL, "4096x1", 1, 4096, 1));
+    CHECK(art_is(NULL, "99999999999x320", 0, 7, 9));
+    int w = 1024, h = 768;                                  // the frame follows it
+    present_palm_frame(NULL, "480x320", &w, &h);
+    CHECK(w == 320 && h == 480);
 }
 
 int main(void)
@@ -178,6 +217,7 @@ int main(void)
     test_map_refusals();
     test_palm_frame();
     test_device_screen();
+    test_art_screen();
     printf("%s (%d failed)\n", failures ? "FAIL" : "ok", failures);
     return failures ? 1 : 0;
 }
