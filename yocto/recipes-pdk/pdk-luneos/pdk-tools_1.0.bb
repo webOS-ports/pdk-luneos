@@ -41,13 +41,23 @@ do_install() {
     # soft-float code natively; only the calling convention differs, not the
     # instruction set. pdk-run notices the absence of /opt/pdk/qemu-arm and execs
     # the binary directly.
+    # The interpreter the games name, so pdk-run can exec a title itself and
+    # /proc/self/exe is the game, not the loader (engines find their data from
+    # it). A hard-float or 64-bit LuneOS has nothing at this soft-float path.
+    install -d ${D}/lib
+    ln -sf ${PDK_PREFIX}/sysroot/lib/ld-linux.so.3 ${D}/lib/ld-linux.so.3
+
     install -d ${D}${sysconfdir}/profile.d
     cat > ${D}${sysconfdir}/profile.d/pdk.sh <<EOF
 export PATH="\$PATH:${PDK_PREFIX}"
 EOF
 }
 
-FILES:${PN} = "${PDK_PREFIX} ${sysconfdir}/profile.d/pdk.sh"
+FILES:${PN} = "${PDK_PREFIX} ${sysconfdir}/profile.d/pdk.sh /lib/ld-linux.so.3"
+
+# /lib/ld-linux.so.3 points into the armel sysroot; it is not this package's
+# own loader and must not be checked as one.
+INSANE_SKIP:${PN} += "libdir"
 
 RDEPENDS:${PN} = "pdk-sysroot"
 

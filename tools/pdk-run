@@ -254,6 +254,18 @@ case "$NATIVE_OK" in
         [ -z "$__EGL_VENDOR_LIBRARY_DIRS" ] && [ -d "$SYSROOT/usr/share/glvnd/egl_vendor.d" ] && \
             export __EGL_VENDOR_LIBRARY_DIRS="$SYSROOT/usr/share/glvnd/egl_vendor.d"
         [ -n "$PDK_PRELOAD" ] && export LD_PRELOAD="$PDK_PRELOAD"
+        # Exec the game itself where its own interpreter, /lib/ld-linux.so.3,
+        # is this loader. Run as "loader ./game", /proc/self/exe is the loader,
+        # and engines that find their data from it look beside the loader:
+        # Azada HD reports its game path as sysroot/lib/arm-linux-gnueabi and
+        # quits for want of data.gpk. Started by the kernel, the game is
+        # /proc/self/exe. The loader takes LD_LIBRARY_PATH from the environment
+        # either way. A binary without its executable bit (most packages leave
+        # it off) can only be run through the loader, as before.
+        INTERP=$(readlink -f /lib/ld-linux.so.3 2>/dev/null)
+        if [ -x "./$BINNAME" ] && [ -n "$INTERP" ] && [ "$INTERP" = "$(readlink -f "$LOADER")" ]; then
+            exec "./$BINNAME" "$@"
+        fi
         exec "$LOADER" --library-path "$LD_LIBRARY_PATH" "./$BINNAME" "$@"
     fi
     echo "pdk-run: no loader in $SYSROOT, falling back to emulation" >&2
