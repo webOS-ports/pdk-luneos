@@ -70,7 +70,7 @@ $(OUT)/libGLES_CM.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h src/pr
 
 # --- stub for Palm's media-service video library ---------------------------
 $(OUT)/libSDL_cinema.so: src/sdl_cinema_stub.c | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL_cinema.so -o $@ $<
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL_cinema.so -o $@ $< -pthread
 
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
@@ -147,7 +147,7 @@ $(OUT)/test_texdecode: tests/test_texdecode.c src/texdecode.c src/texdecode.h | 
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_texdecode.c src/texdecode.c
 
 $(OUT)/test_cinema_stub: tests/test_cinema_stub.c src/sdl_cinema_stub.c | $(OUT)
-	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ $^ -ldl
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ $^ -ldl -pthread
 
 clean:
 	rm -rf $(OUT)
