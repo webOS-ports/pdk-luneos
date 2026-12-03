@@ -23,12 +23,15 @@
 // MonkeyApp::startApp() makes a virtual call through it and segfaults. A silent
 // video-init failure therefore presents as a null-pointer crash much later.
 //
-// This stub reports a successful init so startup proceeds, and refuses to load any
-// clip so the game skips its videos rather than waiting for playback that will
-// never finish.
+// This stub reports a successful init so startup proceeds, accepts every clip,
+// and has CIN_Play end it at once, the way the real library signalled the end of
+// a clip (see CIN_Play), so the game goes on as if its video had played.
 
+#include <dlfcn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int verbose(void)
 {
@@ -54,18 +57,54 @@ int CIN_DeInit(void)
     return 0;
 }
 
-// Refuse the clip: callers treat this as "no video" and move on. Returning success
-// here would leave them waiting on an end-of-stream that never arrives.
+// Like CIN_Init, this returns NON-ZERO for success: every title checked tests the
+// result against zero and plays the clip on non-zero. Shrek Kart HD, for one:
+//
+//     bl    CIN_LoadCIN
+//     cmp   r0, #0
+//     bne   play          ; CIN_Play, then SDL_WaitEvent until type 24
+//                         ; (SDL_USEREVENT): the real library's end of clip
+//
+// The -1 this used to return therefore read as "loaded", and the title waited
+// for the end of a clip that never played: a blank card (Shrek Kart, Asphalt 6,
+// HAWX, Let's Golf, NFL 2010, Atlantis Sky Patrol, Brothers in Arms 2, ...).
+// Refusing the clip with 0 lets most of them skip it, but takes a path the
+// titles were rarely run down (Brothers in Arms 2 still stalls on it), so the
+// clip is accepted and CIN_Play ends it.
 int CIN_LoadCIN(const char *path)
 {
-    TRACE("CIN_LoadCIN(%s) -> -1 (skipping video)", path ? path : "(null)");
-    return -1;
+    TRACE("CIN_LoadCIN(%s) -> 1 (clip accepted, ends at once)", path ? path : "(null)");
+    return 1;
 }
 
+// SDL 1.2's SDL_UserEvent. The titles wait for one when a clip ends; Shrek Kart
+// HD checks its type and nothing else.
+#define SDL12_USEREVENT 24
+typedef struct {
+    uint8_t type;
+    int code;
+    void *data1;
+    void *data2;
+} SDL12_UserEvent;
+typedef union {
+    uint8_t type;
+    SDL12_UserEvent user;
+    uint8_t pad[64];
+} SDL12_Event;
+
+// End the clip at once. SDL_PushEvent is sdl12-compat's, already loaded by the
+// title; if it is not there, there is no event loop to wait in either.
 int CIN_Play(void)
 {
-    TRACE("CIN_Play -> -1");
-    return -1;
+    int (*push)(void *);
+    void *sym = dlsym(RTLD_DEFAULT, "SDL_PushEvent");
+    memcpy(&push, &sym, sizeof(push));  // POSIX dlsym idiom, without the ISO C cast
+    SDL12_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.user.type = SDL12_USEREVENT;
+    const int r = push ? push(&ev) : -1;
+    TRACE("CIN_Play -> 0 (posted end-of-clip SDL_USEREVENT: %d)", r);
+    return 0;
 }
 
 int CIN_Pause(void)

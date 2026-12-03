@@ -103,7 +103,15 @@ install: $(ARM_TARGETS)
 	ln -sf libSDL-1.2.so.0 $(SYSROOT)/usr/lib/libSDL.so
 	@echo "staged into $(SYSROOT)/usr/lib"
 
+# Host unit tests for the parts that do not need an ARM sysroot.
+HOSTCC ?= cc
+test: $(OUT)/test_cinema_stub
+	$(OUT)/test_cinema_stub
+
+$(OUT)/test_cinema_stub: tests/test_cinema_stub.c src/sdl_cinema_stub.c | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ $^ -ldl
+
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all sysroot install clean run egl
+.PHONY: all sysroot install clean run egl test
