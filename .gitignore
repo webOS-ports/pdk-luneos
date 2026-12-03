@@ -32,3 +32,6 @@ games/
 *.log
 *.core
 __pycache__/
+
+# tools/mk-palm-overlay output: Palm/HP files, never published from here
+palm-overlay*.tar.xz

@@ -1,0 +1,15 @@
+[Unit]
+Description=Install the legacy webOS games runtime when the owner has opted in
+Documentation=https://github.com/webOS-ports/pdk-luneos
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/usr/bin/pdk-install-ifenabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pdk-install-ifenabled
+# a first install unpacks some 500 MB
+TimeoutStartSec=1h
+
+[Install]
+WantedBy=multi-user.target

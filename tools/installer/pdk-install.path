@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch for the legacy webOS games opt-in and install their runtime
+Documentation=https://github.com/webOS-ports/pdk-luneos
+
+[Path]
+# com.palm.systemservice/setPreferences persists here; the First Use tick box
+# flips enableLegacyPdk, which modifies this store and fires the installer.
+PathModified=/var/luna/preferences/systemprefs.db
+Unit=pdk-install.service
+
+[Install]
+WantedBy=multi-user.target

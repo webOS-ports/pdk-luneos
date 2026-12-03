@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run the PDK installer only if the device owner opted in via the First Use
+# "legacy webOS games" choice, i.e. the enableLegacyPdk system preference is
+# true. Triggered by pdk-install.path (the preference store changed) and at each
+# online boot by pdk-install.service. The installer itself returns at once when
+# what this image pins is already installed.
+set -eu
+
+p="$(luna-send -n 1 -f luna://com.palm.systemservice/getPreferences \
+        '{"keys":["enableLegacyPdk"]}' 2>/dev/null || true)"
+
+case "$p" in
+    *'"enableLegacyPdk":true'*|*'"enableLegacyPdk": true'*)
+        exec /usr/bin/pdk-install ;;
+    *)
+        exit 0 ;;
+esac

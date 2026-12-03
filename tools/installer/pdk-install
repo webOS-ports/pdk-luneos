@@ -1,0 +1,224 @@
+#!/bin/sh
+# pdk-install - download and set up what legacy webOS PDK games need, asking
+# before the download and showing its progress through the webOS notification
+# service, the way widevine-install fetches Google's Widevine CDM.
+#
+# LuneOS ships only this installer (free software). Nothing below is in the
+# image:
+#   - Debian's armel libraries, from deb.debian.org (debian-armel.lock pins
+#     every file by size and SHA-256);
+#   - Palm's webOS libraries and fonts (palm-overlay.tar.xz), which LuneOS
+#     cannot redistribute, from where the image's builder hosts them;
+#   - pdk-luneos's armel shims and pdk-run, from its release.
+# tools/pdk-sysroot-assemble fetches, checks and unpacks them into
+# /var/lib/pdk (which /opt/pdk points at), replacing the old tree only once
+# the new one is complete.
+#
+# Driven by two system preferences, and re-run by pdk-install.path whenever the
+# preference store changes:
+#   enableLegacyPdk       - the owner ticked "legacy webOS games" in First Use
+#   pdkDownloadConfirmed  - the owner tapped "Download" in the prompt below
+# Once installed, an image update that pins new files installs them again
+# without asking (installed.json no longer matches sources.conf).
+set -u
+
+CONF="${PDK_SOURCES:-/etc/pdk/sources.conf}"
+RUN="${PDK_RUN:-/run/pdk-install}"
+SRC_ID="PdkInstall"
+TITLE="Legacy webOS games"
+log() { echo "pdk-install: $*"; }
+
+if [ ! -r "$CONF" ]; then
+    log "no $CONF"; exit 1
+fi
+# shellcheck source=/dev/null
+. "$CONF"
+: "${PDK_DEST:=/var/lib/pdk}"
+: "${PDK_ASSEMBLE:=/usr/libexec/pdk/pdk-sysroot-assemble}"
+: "${PDK_LOCK:=/usr/share/pdk/debian-armel.lock}"
+: "${PDK_OVERLAY_URL:=none}"
+: "${PDK_OVERLAY_SHA256:=}"
+: "${PDK_OVERLAY_SIZE:=0}"
+: "${PDK_SHIMS_URL:=}"
+: "${PDK_SHIMS_SHA256:=}"
+: "${PDK_SHIMS_SIZE:=0}"
+: "${PDK_INSTALLED_MB:=510}"
+
+# --- webOS notifications (best-effort: they never fail the install) ----------
+_json() {
+    python3 -I -c '
+import json, sys
+a = sys.argv[1:]
+print(json.dumps({k: json.loads(v[1:]) if v.startswith("@") else v
+                  for k, v in zip(a[::2], a[1::2])}))' "$@" 2>/dev/null
+}
+_luna() { luna-send -n 1 "luna://$1" "$2" 2>/dev/null; }
+_pref() {
+    _luna com.palm.systemservice/getPreferences "$(_json keys "@[\"$1\"]")" \
+        | python3 -I -c 'import json,sys
+try: print(json.load(sys.stdin).get(sys.argv[1], ""))
+except Exception: print("")' "$1" 2>/dev/null
+}
+_is_true() { [ "$1" = "True" ] || [ "$1" = "true" ]; }
+_toast() { _luna com.webos.notification/createToast \
+    "$(_json sourceId "$SRC_ID" title "$TITLE" message "$1")" >/dev/null 2>&1 || true; }
+_close_alert() {
+    _id=$(cat "$RUN/alert" 2>/dev/null || true)
+    [ -n "$_id" ] && _luna com.webos.notification/closeAlert "$(_json alertId "$_id")" >/dev/null 2>&1
+    rm -f "$RUN/alert" 2>/dev/null || true
+}
+_alert() {
+    mkdir -p "$RUN" 2>/dev/null || true
+    _close_alert
+    _r=$(_luna com.webos.notification/createAlert \
+        "$(_json sourceId "$SRC_ID" title "$1" message "$2" buttons "@$3")")
+    printf '%s' "$_r" | sed -n 's/.*"alertId" *: *"\([^"]*\)".*/\1/p' > "$RUN/alert" 2>/dev/null || true
+}
+# The shared progress dashboard (org.webosports.app.progress) redraws from this
+# file, rewritten whole each time. See widevine-install.
+#   _state <state> <percent|-1> <detail> <received> <total>
+_state() {
+    mkdir -p "$RUN" 2>/dev/null || true
+    python3 -I -c '
+import json, os, sys
+run, state, pct, detail, recv, tot, pid, title = sys.argv[1:9]
+st = {"state": state, "title": title, "pid": int(pid)}
+for k, v in (("percent", pct), ("received", recv), ("total", tot)):
+    try:
+        if int(v) >= 0 and (k != "total" or int(v) > 0):
+            st[k] = int(v)
+    except ValueError:
+        pass
+if detail:
+    st["detail"] = detail
+tmp = os.path.join(run, "progress.json.tmp")
+with open(tmp, "w") as f:
+    json.dump(st, f)
+os.replace(tmp, os.path.join(run, "progress.json"))
+' "$RUN" "$1" "${2:--1}" "${3:-}" "${4:-0}" "${5:-0}" "$$" "$TITLE" 2>/dev/null || true
+}
+_launch_dash() {
+    _luna com.webos.applicationManager/launch \
+        "$(_json id org.webosports.app.progress \
+                 params "@$(_json state "$RUN/progress.json")")" >/dev/null 2>&1 || true
+}
+
+# --- what is installed, against what this image pins ---------------------------
+_installed_matches() {
+    python3 -I - "$PDK_DEST/installed.json" "$PDK_LOCK" "$PDK_SHIMS_SHA256" \
+        "$PDK_OVERLAY_URL" "$PDK_OVERLAY_SHA256" <<'EOF' 2>/dev/null
+import hashlib, json, sys
+path, lock, shims, ov_url, ov_sha = sys.argv[1:6]
+try:
+    with open(path) as f:
+        st = json.load(f)
+    with open(lock, "rb") as f:
+        lock_sha = hashlib.sha256(f.read()).hexdigest()
+except (OSError, ValueError):
+    sys.exit(1)
+want_ov = None if ov_url == "none" else ov_sha
+sys.exit(0 if (st.get("lock"), st.get("shims"), st.get("overlay")) == (lock_sha, shims, want_ov) else 1)
+EOF
+}
+
+_lock_mb() {
+    awk -v o="$PDK_OVERLAY_SIZE" -v s="$PDK_SHIMS_SIZE" \
+        '$1 != "snapshot" && $1 !~ /^#/ && NF == 5 { t += $3 } END { printf "%d", (t + o + s) / 1000000 + 0.5 }' \
+        "$PDK_LOCK" 2>/dev/null
+}
+
+# --- preconditions -------------------------------------------------------------
+_is_true "$(_pref enableLegacyPdk)" || { _close_alert; exit 0; }
+
+if [ -z "$PDK_SHIMS_URL" ] || [ -z "$PDK_SHIMS_SHA256" ] || [ ! -r "$PDK_LOCK" ] || [ ! -x "$PDK_ASSEMBLE" ]; then
+    log "this image does not say where to download from ($CONF)"; exit 0
+fi
+
+case "$(uname -m)" in
+    arm*|aarch64) ;;    # pdk-run runs them natively where the kernel can, else under qemu
+    *) if ! command -v qemu-arm >/dev/null 2>&1 && ! command -v qemu-arm-static >/dev/null 2>&1; then
+           log "$(uname -m) cannot run 32-bit ARM code and has no qemu-arm"; exit 0
+       fi ;;
+esac
+
+if _installed_matches; then
+    _close_alert; log "already installed in $PDK_DEST"; exit 0
+fi
+update=0
+[ -f "$PDK_DEST/installed.json" ] && update=1
+
+# --- ask before the first download ---------------------------------------------
+if [ "$update" = 0 ] && ! _is_true "$(_pref pdkDownloadConfirmed)"; then
+    mobile=$(_luna com.palm.connectionmanager/getStatus '{}' | python3 -I -c 'import json,sys
+try:
+    n=json.load(sys.stdin)
+    print("1" if n.get("wan",{}).get("connected") is True and n.get("wifi",{}).get("state")!="connected" else "")
+except Exception: print("")' 2>/dev/null)
+    msg="LuneOS can download what legacy webOS games need to run (about $(_lock_mb) MB, $PDK_INSTALLED_MB MB once installed): Debian's ARM libraries from Debian, HP Palm's webOS libraries and fonts, and LuneOS's compatibility layer. HP Palm's parts are proprietary; your use of them is subject to their terms."
+    [ "$PDK_OVERLAY_URL" = "none" ] && msg="LuneOS can download what legacy webOS games need to run (about $(_lock_mb) MB, $PDK_INSTALLED_MB MB once installed): Debian's ARM libraries from Debian and LuneOS's compatibility layer."
+    [ -n "$mobile" ] && msg="$msg You are on mobile data, so this may cost you."
+    dl_btn=$(_json label Download buttonType ok onclick "luna://com.palm.systemservice/setPreferences" params "@$(_json pdkDownloadConfirmed @true)")
+    no_btn=$(_json label "Not now" buttonType cancel onclick "luna://com.palm.systemservice/setPreferences" params "@$(_json enableLegacyPdk @false)")
+    _alert "Install support for legacy webOS games?" "$msg" "[$dl_btn, $no_btn]"
+    log "asked the owner to confirm the download"
+    exit 0
+fi
+
+# --- download, check and set up ------------------------------------------------
+mkdir -p "$RUN" 2>/dev/null || true
+if ! mkdir "$RUN/lock" 2>/dev/null; then
+    log "another install is already running"; exit 0
+fi
+out="$RUN/assemble.log"
+cleanup() { rm -rf "$RUN/lock" 2>/dev/null || true; }
+trap cleanup EXIT INT TERM
+
+_close_alert
+log "installing into $PDK_DEST"
+_state active 0 "" 0 0
+_launch_dash
+mkdir -p "$(dirname "$PDK_DEST")"
+fifo="$RUN/progress.fifo"
+rm -f "$fifo"; mkfifo "$fifo"
+"$PDK_ASSEMBLE" --dest "$PDK_DEST" --lock "$PDK_LOCK" \
+    --overlay "$PDK_OVERLAY_URL" --overlay-sha256 "$PDK_OVERLAY_SHA256" --overlay-size "$PDK_OVERLAY_SIZE" \
+    --shims "$PDK_SHIMS_URL" --shims-sha256 "$PDK_SHIMS_SHA256" --shims-size "$PDK_SHIMS_SIZE" \
+    > "$fifo" 2>&1 &
+apid=$!
+: > "$out"
+err=""
+while IFS= read -r line; do
+    case "$line" in
+        "progress "*)
+            # progress PERCENT DONE TOTAL WHAT...; split on blanks, no globbing
+            set -f
+            # shellcheck disable=SC2086
+            set -- $line
+            set +f
+            detail=""
+            [ "$2" -ge 90 ] 2>/dev/null && detail="Installing"
+            _state active "$2" "$detail" "$3" "$4" ;;
+        "error "*) err="${line#error }"; echo "$line" >> "$out" ;;
+        *) echo "$line" >> "$out" ;;
+    esac
+done < "$fifo"
+wait "$apid"; rc=$?
+rm -f "$fifo"
+sed 's/^/pdk-install: /' "$out"
+
+if [ "$rc" -ne 0 ]; then
+    _state failed -1 "Could not be installed" 0 0
+    case "$err" in
+        *"could not fetch"*) _toast "Could not download what legacy webOS games need. Check your connection; it will try again." ;;
+        *) _toast "Legacy webOS game support could not be installed." ;;
+    esac
+    log "failed: ${err:-exit $rc}"; exit 1
+fi
+
+_state "done" 100 "" 0 0
+if [ "$update" = 1 ]; then
+    _toast "Legacy webOS game support was updated."
+else
+    _toast "Legacy webOS games are ready to install and play."
+fi
+log "done"
