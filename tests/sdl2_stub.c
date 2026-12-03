@@ -1,0 +1,59 @@
+// Stands in for what sits behind the SDL shim in test_sdl_shim: built as
+// libSDL2-2.0.so.0, the name the shim dlopen()s to reach SDL2, and linked after
+// the shim, so that its SDL_SetVideoMode is the one the shim's RTLD_NEXT finds
+// (sdl12-compat's, on a device). It records what reached it.
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+int stub_attr[32];              // the last value set per SDL2 attribute, -1: not set
+int stub_attr_calls;
+char stub_render_driver[32];    // SDL_RENDER_DRIVER when SDL_SetVideoMode ran
+uint32_t stub_mode_flags;
+int stub_mode_calls;
+
+// the shim calls this through a pointer of its own type, which clang's
+// -fsanitize=function checks, so the type is the same (and stays incomplete)
+struct SDL_Surface;
+static _Alignas(16) char surface[256];  // larger than the shim's SDL_Surface
+
+void stub_reset(void)
+{
+    for (int i = 0; i < 32; i++)
+        stub_attr[i] = -1;
+    stub_attr_calls = 0;
+    stub_render_driver[0] = 0;
+    stub_mode_flags = 0;
+    stub_mode_calls = 0;
+}
+
+// SDL2's, reached through the shim's dlopen handle; also SDL 1.2's, which the
+// shim's own SDL_GL_SetAttribute forwards to and these tests do not call
+int SDL_GL_SetAttribute(int attr, int value)
+{
+    if (attr >= 0 && attr < 32)
+        stub_attr[attr] = value;
+    stub_attr_calls++;
+    return 0;
+}
+
+int SDL_GL_GetAttribute(int attr, int *value)
+{
+    *value = attr >= 0 && attr < 32 ? stub_attr[attr] : -1;
+    return 0;
+}
+
+struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
+{
+    (void)w; (void)h; (void)bpp;
+    const char *d = getenv("SDL_RENDER_DRIVER");
+    strncpy(stub_render_driver, d ? d : "", sizeof stub_render_driver - 1);
+    stub_render_driver[sizeof stub_render_driver - 1] = 0;
+    stub_mode_flags = flags;
+    stub_mode_calls++;
+    return (struct SDL_Surface *)surface;
+}
+
+int SDL_GL_LoadLibrary(const char *path) { (void)path; return 0; }
+void *SDL_GL_GetProcAddress(const char *name) { (void)name; return NULL; }

@@ -175,16 +175,24 @@ int SDL_GLES_SetAttribute(int attr, int value)
 // ("varying highp vec3 ..."), which a desktop GL context rejects outright.
 // sdl12-compat always asks SDL2 for desktop GL and exposes no override, so request
 // an ES profile ourselves before the context gets created.
-static void request_gles_profile(void)
+static void set_es_profile(int major)
 {
-    if (getenv("PDK_NO_GLES"))          // escape hatch
-        return;
-
     void *sdl2 = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
     if (!sdl2) { TRACE("no libSDL2 handle: %s", dlerror()); return; }
 
     int (*set_attr)(int, int) = (int (*)(int, int))dlsym(sdl2, "SDL_GL_SetAttribute");
     if (!set_attr) { TRACE("no SDL2 SDL_GL_SetAttribute"); return; }
+
+    set_attr(SDL2_GL_CONTEXT_PROFILE_MASK, SDL2_GL_CONTEXT_PROFILE_ES);
+    set_attr(SDL2_GL_CONTEXT_MAJOR_VERSION, major);
+    set_attr(SDL2_GL_CONTEXT_MINOR_VERSION, major == 1 ? 1 : 0);
+    TRACE("requested OpenGL ES %d.%d context", major, major == 1 ? 1 : 0);
+}
+
+static void request_gles_profile(void)
+{
+    if (getenv("PDK_NO_GLES"))          // escape hatch
+        return;
 
     // GLES1 titles (the majority - they link libGLES_CM) need an ES 1.1 context,
     // GLES2 ones need 2.0. The version the title asked for, if it did; otherwise
@@ -198,10 +206,25 @@ static void request_gles_profile(void)
     else if (dlsym(RTLD_DEFAULT, "glOrthof"))
         major = 1;
 
-    set_attr(SDL2_GL_CONTEXT_PROFILE_MASK, SDL2_GL_CONTEXT_PROFILE_ES);
-    set_attr(SDL2_GL_CONTEXT_MAJOR_VERSION, major);
-    set_attr(SDL2_GL_CONTEXT_MINOR_VERSION, major == 1 ? 1 : 0);
-    TRACE("requested OpenGL ES %d.%d context", major, major == 1 ? 1 : 0);
+    set_es_profile(major);
+}
+
+// A title that draws into a plain (software) surface needs GL as well: SDL2's
+// Wayland backend makes every window an OpenGL one and loads the GL library for
+// it, and sdl12-compat presents the surface through an SDL2 renderer. Left to
+// itself SDL2 loads desktop GL, which the sysroot does not have, and every such
+// title fails SDL_SetVideoMode with "EGL not initialized" (LuneCast, Commander
+// Keen, ScummVM, Gemini Browser). With an ES 2.0 profile it loads GLES, and the
+// opengles2 renderer draws the surface; SDL2's first choice, the desktop
+// "opengl" renderer, crashes on the GLES library instead of failing, so the
+// renderer is named. A renderer the owner chose in pdk.env is kept.
+static void request_gles_renderer(void)
+{
+    if (getenv("PDK_NO_GLES"))
+        return;
+    set_es_profile(2);
+    setenv("SDL_RENDER_DRIVER", "opengles2", 0);
+    TRACE("software surface: OpenGL ES 2.0, renderer %s", getenv("SDL_RENDER_DRIVER"));
 }
 
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
@@ -222,6 +245,8 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     }
     if (flags & SDL_OPENGL)
         request_gles_profile();
+    else
+        request_gles_renderer();
 
     // A GL title that links our libGLES_CM draws into a framebuffer of exactly the
     // size it asks for (pdk_gl_begin, in the GLES shim), which is presented on the
