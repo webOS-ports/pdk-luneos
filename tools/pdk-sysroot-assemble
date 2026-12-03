@@ -314,6 +314,11 @@ def finish_tree(sysroot, log):
                     if n.startswith("libSDL-1.2.so.1.2.") and not os.path.islink(os.path.join(d, n)))
     if not compat:
         raise Failure("sdl12-compat (libSDL-1.2.so.1.2.*) is not in the sysroot")
+    # The shim (libSDL-1.2.so.0) lists this name as NEEDED and forwards to it.
+    # mk-sysroot.sh also renames its soname with patchelf, which only linking
+    # the shim needs: the loader opens a NEEDED entry by file name, and titles
+    # run the same against the unrenamed copy (Sparkle, H.A.W.X., Angry Birds
+    # HD on the BraX3).
     shutil.copy2(compat[0], os.path.join(lib, "libSDL12compat.so.0"))
     # retired sonames some titles still link: the same library, an older name
     if has("libpng12.so.0"):
