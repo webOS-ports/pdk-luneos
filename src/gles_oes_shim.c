@@ -15,6 +15,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <dlfcn.h>
+#include <stdint.h>
+#include <string.h>
+#include "texdecode.h"
 
 typedef unsigned int GLenum;
 typedef unsigned int GLuint;
@@ -357,3 +360,50 @@ FWD_VOID(glDrawTexivOES, glDrawTexivOES, (const GLint *c), (c))
 FWD_VOID(glDrawTexfvOES, glDrawTexfvOES, (const float *c), (c))
 FWD_VOID(glDrawTexsvOES, glDrawTexsvOES, (const short *c), (c))
 FWD_VOID(glDrawTexxvOES, glDrawTexxvOES, (const GLint *c), (c))
+
+// --- compressed textures the Palm GPUs took and Mesa does not ---------------
+//
+// Titles upload their art in the format of the GPU they were built for: ATC on
+// the TouchPad's Adreno, PVRTC on the Pre's PowerVR. Mesa answers both with
+// GL_INVALID_ENUM and the texture stays empty, so Shrek Kart HD and Avatar draw
+// white where their art should be. Decode those here (texdecode.c) and upload
+// RGBA in their place; every other format goes to Mesa as it is.
+
+#define GL_RGBA          0x1908
+#define GL_UNSIGNED_BYTE 0x1401
+
+void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat,
+                            GLsizei width, GLsizei height, GLint border,
+                            GLsizei imageSize, const void *data)
+{
+    static void (*real)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void *);
+    static void (*teximage)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+    if (!real) {
+        void *s = dlsym(RTLD_NEXT, "glCompressedTexImage2D");
+        memcpy(&real, &s, sizeof(real));
+    }
+
+    if (texdecode_supported(internalformat) && imageSize >= 0 && border == 0) {
+        if (!teximage) {
+            void *s = dlsym(RTLD_NEXT, "glTexImage2D");
+            memcpy(&teximage, &s, sizeof(teximage));
+        }
+        uint8_t *rgba = (width > 0 && height > 0 && width <= 4096 && height <= 4096)
+            ? malloc((size_t)width * (size_t)height * 4) : NULL;
+        if (rgba && teximage &&
+            texdecode_rgba(internalformat, width, height, data, (size_t)imageSize, rgba) == 0) {
+            if (verbose())
+                fprintf(stderr, "[gles-shim] decoded 0x%x %dx%d level %d to RGBA\n",
+                        internalformat, width, height, level);
+            teximage(target, level, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            free(rgba);
+            return;
+        }
+        free(rgba);
+        if (verbose())
+            fprintf(stderr, "[gles-shim] could not decode 0x%x %dx%d (%d bytes), passing it on\n",
+                    internalformat, width, height, imageSize);
+    }
+    if (real)
+        real(target, level, internalformat, width, height, border, imageSize, data);
+}

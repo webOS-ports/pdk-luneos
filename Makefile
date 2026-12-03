@@ -64,8 +64,8 @@ $(OUT)/egltest: src/egltest.c | $(OUT)
 	$(ARMCC) -O1 -Wall -o $@ $< -L$(SYSROOT)/usr/lib -l:libEGL.so.1 -l:libGLESv2.so.2
 
 # --- GLES1 extension entry points Mesa does not export --------------------
-$(OUT)/libGLES_CM.so: src/gles_oes_shim.c | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libGLES_CM.so -o $@ $< \
+$(OUT)/libGLES_CM.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libGLES_CM.so -o $@ src/gles_oes_shim.c src/texdecode.c \
 	    -L$(SYSROOT)/usr/lib -l:libGLESv1_CM.so.1 -l:libEGL.so.1 -ldl
 
 # --- stub for Palm's media-service video library ---------------------------
@@ -105,8 +105,12 @@ install: $(ARM_TARGETS)
 
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
-test: $(OUT)/test_cinema_stub
+test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode
 	$(OUT)/test_cinema_stub
+	$(OUT)/test_texdecode
+
+$(OUT)/test_texdecode: tests/test_texdecode.c src/texdecode.c src/texdecode.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_texdecode.c src/texdecode.c
 
 $(OUT)/test_cinema_stub: tests/test_cinema_stub.c src/sdl_cinema_stub.c | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ $^ -ldl
