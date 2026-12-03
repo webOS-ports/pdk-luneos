@@ -78,8 +78,19 @@ int CIN_LoadCIN(const char *path)
 }
 
 // SDL 1.2's SDL_UserEvent. The titles wait for one when a clip ends; Shrek Kart
-// HD checks its type and nothing else.
+// HD checks its type and nothing else, but Asphalt 5 also wants its code to be
+// 0xE000 and takes any other SDL_USEREVENT for something else:
+//
+//     ldrb  r3, [sp, #4]    ; event.type
+//     ...                   ; jump table: 24 (SDL_USEREVENT) ->
+//     ldr   r3, [sp, #8]    ; event.user.code
+//     cmp   r3, #0xE000
+//     bne   next_event
+//     bl    CIN_Stop        ; the clip is over
+//
+// With code 0 it never saw its intro end and cleared a black screen for ever.
 #define SDL12_USEREVENT 24
+#define CIN_END_OF_CLIP 0xE000
 typedef struct {
     uint8_t type;
     int code;
@@ -102,6 +113,7 @@ int CIN_Play(void)
     SDL12_Event ev;
     memset(&ev, 0, sizeof(ev));
     ev.user.type = SDL12_USEREVENT;
+    ev.user.code = CIN_END_OF_CLIP;
     const int r = push ? push(&ev) : -1;
     TRACE("CIN_Play -> 0 (posted end-of-clip SDL_USEREVENT: %d)", r);
     return 0;

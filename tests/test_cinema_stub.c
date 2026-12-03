@@ -44,7 +44,7 @@ int main(void)
     CHECK(last[0] == 24);            // SDL 1.2 SDL_USEREVENT
     int code;
     memcpy(&code, last + offsetof(struct { uint8_t t; int c; }, c), sizeof(code));
-    CHECK(code == 0);
+    CHECK(code == 0xE000);           // what Asphalt 5 tests for
 
     pushed = 0;
     CIN_Pause();
