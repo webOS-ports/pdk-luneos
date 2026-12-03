@@ -1,0 +1,183 @@
+// Host tests for src/present_geom.c: where a title's frame goes on the card,
+// where a touch lands in it, and which frame a title gets.
+//
+//   make test
+
+#include <stdio.h>
+#include <string.h>
+
+#include "../src/present_geom.h"
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { failures++; \
+    printf("  CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static int rect_is(const struct present_rect *r, int x, int y, int w, int h, int rot)
+{
+    if (r->x == x && r->y == y && r->w == w && r->h == h && r->rotated == rot)
+        return 1;
+    printf("    rect %d,%d %dx%d rot %d, want %d,%d %dx%d rot %d\n", r->x, r->y, r->w, r->h,
+           r->rotated, x, y, w, h, rot);
+    return 0;
+}
+
+static void test_fit(void)
+{
+    struct present_rect r;
+    // a Pre frame on the Brax3's card: width is the limit, bars top and bottom
+    CHECK(present_fit(320, 480, 720, 1390, 1, &r) == 0);
+    CHECK(rect_is(&r, 0, 155, 720, 1080, 0));
+    // a frame wider than the drawable's proportion, not turned
+    CHECK(present_fit(1024, 768, 720, 1390, 0, &r) == 0);
+    CHECK(rect_is(&r, 0, 425, 720, 540, 0));
+    // the same frame turned: it is 768 wide and 1024 high on the card
+    CHECK(present_fit(1024, 768, 720, 1390, 1, &r) == 0);
+    CHECK(rect_is(&r, 0, 215, 720, 960, 1));
+    // height is the limit: bars left and right
+    CHECK(present_fit(720, 1612, 720, 1390, 1, &r) == 0);
+    CHECK(rect_is(&r, 50, 0, 620, 1390, 0));     // 720 * 1390 / 1612 = 620.8
+    // the exact size: nothing to do
+    CHECK(present_fit(720, 1390, 720, 1390, 1, &r) == 0);
+    CHECK(rect_is(&r, 0, 0, 720, 1390, 0));
+    // never turned on a landscape drawable, nor a portrait frame
+    CHECK(present_fit(1024, 768, 1390, 720, 1, &r) == 0);
+    CHECK(r.rotated == 0);
+    CHECK(present_fit(320, 480, 720, 1390, 1, &r) == 0 && r.rotated == 0);
+    // a square frame is not turned
+    CHECK(present_fit(512, 512, 720, 1390, 1, &r) == 0 && r.rotated == 0);
+    // a tiny drawable still gives at least a pixel
+    CHECK(present_fit(4000, 10, 3, 3, 0, &r) == 0 && r.w == 3 && r.h == 1);
+    // refusals leave r alone
+    memset(&r, 0x5A, sizeof(r));
+    CHECK(present_fit(0, 480, 720, 1390, 1, &r) == -1);
+    CHECK(present_fit(320, -1, 720, 1390, 1, &r) == -1);
+    CHECK(present_fit(320, 480, 0, 1390, 1, &r) == -1);
+    CHECK(present_fit(320, 480, 720, 20000, 1, &r) == -1);
+    CHECK(present_fit(320, 480, 720, 1390, 1, NULL) == -1);
+    CHECK(r.x == 0x5A5A5A5A);
+}
+
+static int point_is(const struct present_rect *r, int mw, int mh, int dh, int wx, int wy,
+                    int want_on, int fx, int fy)
+{
+    int x = -7, y = -7;
+    const int on = present_map_point(r, mw, mh, dh, wx, wy, &x, &y);
+    if (on == want_on && x == fx && y == fy)
+        return 1;
+    printf("    (%d,%d) -> %d,%d on %d, want %d,%d on %d\n", wx, wy, x, y, on, fx, fy, want_on);
+    return 0;
+}
+
+static void test_map(void)
+{
+    struct present_rect r;
+    // Pre frame, 2.25x, bars of 155 top and bottom
+    present_fit(320, 480, 720, 1390, 1, &r);
+    CHECK(point_is(&r, 320, 480, 1390, 0, 155, 1, 0, 0));          // frame's top left
+    CHECK(point_is(&r, 320, 480, 1390, 719, 1234, 1, 319, 479));   // bottom right
+    CHECK(point_is(&r, 320, 480, 1390, 360, 695, 1, 160, 240));    // centre
+    CHECK(point_is(&r, 320, 480, 1390, 100, 10, 0, 44, 0));        // top bar: clamped
+    CHECK(point_is(&r, 320, 480, 1390, 100, 1380, 0, 44, 479));    // bottom bar
+    CHECK(point_is(&r, 320, 480, 1390, 0, 154, 0, 0, 0));          // just above
+    CHECK(point_is(&r, 320, 480, 1390, 0, 1235, 0, 0, 479));       // just below
+    // an odd remainder: 1391 - 1080 = 311, so 155 above and 156 below. The
+    // frame's top is at window row 156 counted from the top, not 155.
+    present_fit(320, 480, 720, 1391, 1, &r);
+    CHECK(r.y == 155);
+    CHECK(point_is(&r, 320, 480, 1391, 0, 155, 0, 0, 0));
+    CHECK(point_is(&r, 320, 480, 1391, 0, 156, 1, 0, 0));
+    CHECK(point_is(&r, 320, 480, 1391, 0, 1235, 1, 0, 479));
+    CHECK(point_is(&r, 320, 480, 1391, 0, 1236, 0, 0, 479));
+    // bars at the sides
+    present_fit(720, 1612, 720, 1390, 1, &r);
+    CHECK(point_is(&r, 720, 1612, 1390, 50, 0, 1, 0, 0));
+    CHECK(point_is(&r, 720, 1612, 1390, 10, 700, 0, 0, 812));
+    CHECK(point_is(&r, 720, 1612, 1390, 715, 700, 0, 719, 812));
+}
+
+static void test_map_turned(void)
+{
+    // 1024x768 turned on 720x1390: 720 wide, 960 high, top at window row 215.
+    // The frame's top is at the card's left, its left edge at the card's bottom.
+    struct present_rect r;
+    present_fit(1024, 768, 720, 1390, 1, &r);
+    CHECK(point_is(&r, 1024, 768, 1390, 0, 1174, 1, 0, 0));        // frame top left: card bottom left
+    CHECK(point_is(&r, 1024, 768, 1390, 0, 215, 1, 1023, 0));      // frame top right: card top left
+    CHECK(point_is(&r, 1024, 768, 1390, 719, 1174, 1, 0, 767));    // frame bottom left: card bottom right
+    CHECK(point_is(&r, 1024, 768, 1390, 719, 215, 1, 1023, 767));  // frame bottom right: card top right
+    CHECK(point_is(&r, 1024, 768, 1390, 360, 695, 1, 511, 384));   // centre
+    CHECK(point_is(&r, 1024, 768, 1390, 360, 50, 0, 1023, 384));   // top bar: clamped
+    CHECK(point_is(&r, 1024, 768, 1390, 360, 1300, 0, 0, 384));    // bottom bar
+}
+
+static void test_map_refusals(void)
+{
+    struct present_rect r = { 0, 0, 0, 10, 0 };
+    int x = 3, y = 4;
+    CHECK(present_map_point(&r, 320, 480, 1390, 1, 1, &x, &y) == -1);
+    CHECK(present_map_point(NULL, 320, 480, 1390, 1, 1, &x, &y) == -1);
+    present_fit(320, 480, 720, 1390, 1, &r);
+    CHECK(present_map_point(&r, 0, 480, 1390, 1, 1, &x, &y) == -1);
+    CHECK(present_map_point(&r, 320, 480, 0, 1, 1, &x, &y) == -1);
+    CHECK(x == 3 && y == 4);
+    CHECK(present_map_point(&r, 320, 480, 1390, 360, 695, NULL, NULL) == 1);
+}
+
+static int frame_is(const char *devices, int w, int h, int ww, int wh)
+{
+    int x = w, y = h;
+    present_palm_frame(devices, &x, &y);
+    if (x == ww && y == wh)
+        return 1;
+    printf("    devices %s, %dx%d -> %dx%d, want %dx%d\n", devices ? devices : "NULL", w, h, x, y,
+           ww, wh);
+    return 0;
+}
+
+static void test_palm_frame(void)
+{
+    CHECK(frame_is("101", 1024, 768, 320, 480));      // Driver HD
+    CHECK(frame_is("101", 480, 320, 320, 480));       // Avatar
+    CHECK(frame_is("101", 320, 480, 320, 480));
+    CHECK(frame_is("701", 0, 0, 1024, 768));
+    CHECK(frame_is("701", 320, 480, 1024, 768));
+    CHECK(frame_is("101,103,601,701", 1024, 768, 1024, 768));   // several: as asked
+    CHECK(frame_is("101,103,601,701", 480, 320, 320, 480));     // ... but upright
+    CHECK(frame_is("101,701", 800, 600, 800, 600));
+    CHECK(frame_is("1010", 800, 600, 800, 600));      // not the Pre's id
+    CHECK(frame_is("7010", 800, 600, 800, 600));      // not the TouchPad's
+    CHECK(frame_is(NULL, 480, 320, 320, 480));
+    CHECK(frame_is(NULL, 400, 320, 320, 400));        // the Pixi
+    CHECK(frame_is(NULL, 1024, 768, 1024, 768));
+    CHECK(frame_is(NULL, 480, 300, 480, 300));
+    CHECK(frame_is("", 480, 320, 320, 480));
+    CHECK(frame_is("x,701,", 10, 10, 1024, 768));     // junk around an id
+    CHECK(frame_is("99999999999999999999", 10, 10, 10, 10));
+    present_palm_frame("101", NULL, NULL);            // no crash
+}
+
+static void test_device_screen(void)
+{
+    int w = 7, h = 9;
+    CHECK(present_device_screen("701", &w, &h) == 1 && w == 1024 && h == 768);
+    w = 7; h = 9;
+    CHECK(present_device_screen("101", &w, &h) == 1 && w == 320 && h == 480);
+    w = 7; h = 9;
+    CHECK(present_device_screen("101,701", &w, &h) == 0 && w == 7 && h == 9);
+    CHECK(present_device_screen("101,103", &w, &h) == 0 && w == 7 && h == 9);
+    CHECK(present_device_screen(NULL, &w, &h) == 0 && w == 7 && h == 9);
+    CHECK(present_device_screen("", &w, &h) == 0 && w == 7 && h == 9);
+    CHECK(present_device_screen("701", NULL, &h) == 0 && h == 9);
+}
+
+int main(void)
+{
+    test_fit();
+    test_map();
+    test_map_turned();
+    test_map_refusals();
+    test_palm_frame();
+    test_device_screen();
+    printf("%s (%d failed)\n", failures ? "FAIL" : "ok", failures);
+    return failures ? 1 : 0;
+}

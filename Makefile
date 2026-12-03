@@ -47,16 +47,16 @@ $(OUT):
 # symbols being available transitively - drop them and 7+ titles die at load with
 # "undefined symbol: curl_easy_init". --no-as-needed keeps them recorded even
 # though this libpdl does not call into them itself.
-$(OUT)/libpdl.so: src/libpdl.c | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ $< -ldl \
+$(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c -ldl \
 	    -L$(SYSROOT)/usr/lib -Wl,--no-as-needed \
 	    -l:libcurl.so.4 -l:libssl.so.0.9.8 -l:libcrypto.so.0.9.8 -l:libsqlite3.so.0
 
 # --- SDL 1.2 shim over sdl12-compat ---------------------------------------
 # The stock sdl12-compat has soname libSDL-1.2.so.0, which we want to own, so it
 # is renamed to libSDL12compat.so.0 (done by mk-sysroot.sh) and chained to here.
-$(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ $< \
+$(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c src/present_geom.c src/present_geom.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ src/sdl_webos_shim.c src/present_geom.c \
 	    -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl
 
 # --- minimal EGL/GLES2 probe (no SDL involved) ----------------------------
@@ -64,8 +64,8 @@ $(OUT)/egltest: src/egltest.c | $(OUT)
 	$(ARMCC) -O1 -Wall -o $@ $< -L$(SYSROOT)/usr/lib -l:libEGL.so.1 -l:libGLESv2.so.2
 
 # --- GLES1 extension entry points Mesa does not export --------------------
-$(OUT)/libGLES_CM.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libGLES_CM.so -o $@ src/gles_oes_shim.c src/texdecode.c \
+$(OUT)/libGLES_CM.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h src/present_geom.c src/present_geom.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libGLES_CM.so -o $@ src/gles_oes_shim.c src/texdecode.c src/present_geom.c \
 	    -L$(SYSROOT)/usr/lib -l:libGLESv1_CM.so.1 -l:libEGL.so.1 -ldl
 
 # --- stub for Palm's media-service video library ---------------------------
@@ -105,9 +105,13 @@ install: $(ARM_TARGETS)
 
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
-test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode
+test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
+	$(OUT)/test_present_geom
+
+$(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_present_geom.c src/present_geom.c
 
 $(OUT)/test_texdecode: tests/test_texdecode.c src/texdecode.c src/texdecode.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_texdecode.c src/texdecode.c
