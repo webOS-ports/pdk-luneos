@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Pin the PDK sysroot's Debian packages to exact files.
+
+Reads tools/debian-armel.packages, looks each package up in Debian bookworm's
+armel index and writes tools/debian-armel.lock: one line per package with its
+version, size, SHA-256 and path in the archive. The device installer
+(tools/pdk-sysroot-assemble) downloads exactly those files and refuses any
+whose size or checksum differs.
+
+The lock also records the index's date as a snapshot.debian.org timestamp.
+deb.debian.org keeps only the newest version of each package, so after a
+point release a locked file can vanish from it; snapshot.debian.org keeps every
+file it ever served, and the installer falls back to it.
+
+The index is checked against the Release file's SHA-256 list, fetched over
+HTTPS. Release's signature is not checked here (there may be no Debian keyring
+on the host): the lock is reviewed and committed, and that commit is what the
+device trusts.
+
+Usage: tools/mk-debian-lock [--index-dir DIR]
+  --index-dir  use Release and Packages.xz already downloaded to DIR
+"""
+
+import argparse
+import hashlib
+import lzma
+import os
+import re
+import sys
+import time
+import urllib.request
+
+SUITE = "bookworm"
+ARCH = "armel"
+MIRROR = "https://deb.debian.org/debian"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read()
+
+
+def release_sha256(release, name):
+    """The SHA-256 and size Release lists for name, or None."""
+    in_sha = False
+    for line in release.splitlines():
+        if not line.startswith(" "):
+            in_sha = line.startswith("SHA256:")
+            continue
+        if in_sha:
+            parts = line.split()
+            if len(parts) == 3 and parts[2] == name:
+                return parts[0], int(parts[1])
+    return None
+
+
+def snapshot_stamp(release):
+    m = re.search(r"^Date: (.+)$", release, re.M)
+    if not m:
+        raise SystemExit("mk-debian-lock: Release has no Date")
+    t = time.strptime(m.group(1).strip(), "%a, %d %b %Y %H:%M:%S %Z")
+    return time.strftime("%Y%m%dT%H%M%SZ", t), m.group(1).strip()
+
+
+def parse_packages(text):
+    """package -> fields of its first stanza (the index lists each once per arch)."""
+    out = {}
+    for stanza in text.split("\n\n"):
+        fields = {}
+        for line in stanza.splitlines():
+            m = re.match(r"^([\w][\w.+-]*): (.*)$", line)
+            if m:
+                fields[m.group(1)] = m.group(2)
+        p = fields.get("Package")
+        if p and p not in out:
+            out[p] = fields
+    return out
+
+
+def read_wanted(path):
+    want = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if line:
+                want.append(line)
+    return want
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
+    ap.add_argument("--index-dir")
+    ap.add_argument("--packages", default=os.path.join(HERE, "debian-armel.packages"))
+    ap.add_argument("--out", default=os.path.join(HERE, "debian-armel.lock"))
+    a = ap.parse_args()
+
+    base = f"{MIRROR}/dists/{SUITE}"
+    if a.index_dir:
+        with open(os.path.join(a.index_dir, "Release"), encoding="utf-8") as f:
+            release = f.read()
+        with open(os.path.join(a.index_dir, "Packages.xz"), "rb") as f:
+            packages_xz = f.read()
+    else:
+        release = fetch(f"{base}/Release").decode("utf-8")
+        packages_xz = fetch(f"{base}/main/binary-{ARCH}/Packages.xz")
+
+    want_sha = release_sha256(release, f"main/binary-{ARCH}/Packages.xz")
+    if not want_sha:
+        raise SystemExit("mk-debian-lock: Release does not list the armel Packages.xz")
+    got = hashlib.sha256(packages_xz).hexdigest()
+    if (got, len(packages_xz)) != want_sha:
+        raise SystemExit(f"mk-debian-lock: Packages.xz is {got} ({len(packages_xz)} bytes), "
+                         f"Release says {want_sha[0]} ({want_sha[1]})")
+
+    index = parse_packages(lzma.decompress(packages_xz).decode("utf-8", "replace"))
+    stamp, date = snapshot_stamp(release)
+    want = read_wanted(a.packages)
+    missing = [p for p in want if p not in index]
+    if missing:
+        raise SystemExit("mk-debian-lock: not in the index: " + " ".join(missing))
+
+    lines = [
+        "# Debian packages of the PDK sysroot, pinned. Written by tools/mk-debian-lock",
+        f"# from {SUITE} main {ARCH}, index of {date}; do not edit by hand.",
+        "# package version size sha256 path-in-archive",
+        f"snapshot {stamp}",
+    ]
+    for p in sorted(want):
+        f = index[p]
+        for k in ("Version", "Size", "SHA256", "Filename"):
+            if k not in f:
+                raise SystemExit(f"mk-debian-lock: {p} has no {k}")
+        lines.append(f"{p} {f['Version']} {f['Size']} {f['SHA256']} {f['Filename']}")
+    tmp = a.out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as o:
+        o.write("\n".join(lines) + "\n")
+    os.replace(tmp, a.out)
+    total = sum(int(index[p]["Size"]) for p in want)
+    print(f"mk-debian-lock: {len(want)} packages, {total / 1e6:.1f} MB, snapshot {stamp}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

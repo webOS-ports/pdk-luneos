@@ -103,12 +103,38 @@ install: $(ARM_TARGETS)
 	ln -sf libSDL-1.2.so.0 $(SYSROOT)/usr/lib/libSDL.so
 	@echo "staged into $(SYSROOT)/usr/lib"
 
+# The tarball the device installer (tools/pdk-sysroot-assemble) downloads:
+# pdk-run beside sysroot/usr/lib with the shims, laid out as /opt/pdk is.
+# Entries are sorted, owned by root and dated at the commit, so one commit and
+# toolchain give one checksum; publish it with the tarball for the recipe.
+VERSION ?= $(shell git -C $(TOP) describe --always --dirty 2>/dev/null || echo unknown)
+EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
+DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
+DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so
+
+dist: $(DIST)
+
+$(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
+	rm -rf $(OUT)/dist && mkdir -p $(OUT)/dist/sysroot/usr/lib
+	install -m 0755 tools/pdk-run $(OUT)/dist/pdk-run
+	for l in $(DIST_LIBS); do install -m 0644 $(OUT)/$$l $(OUT)/dist/sysroot/usr/lib/; done
+	ln -s libSDL-1.2.so.0 $(OUT)/dist/sysroot/usr/lib/libSDL.so
+	ln -s libSDL-1.2.so.0 $(OUT)/dist/sysroot/usr/lib/libSDL-1.2.so
+	ln -s libpdl.so $(OUT)/dist/sysroot/usr/lib/libPDL.so
+	cd $(OUT)/dist && find . -mindepth 1 | LC_ALL=C sort | \
+	    tar --no-recursion --owner=0 --group=0 --numeric-owner --mode=go-w --mtime=@$(EPOCH) \
+	        -cf - -T - | xz -9 -T1 > $(abspath $@).tmp
+	mv $@.tmp $@
+	cd $(OUT) && sha256sum $(notdir $@) > $(notdir $@).sha256 && cat $(notdir $@).sha256
+
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
+	python3 -I tests/test_assemble.py
+	python3 -I tests/test_pdk_install.py
 
 $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_present_geom.c src/present_geom.c
@@ -122,4 +148,4 @@ $(OUT)/test_cinema_stub: tests/test_cinema_stub.c src/sdl_cinema_stub.c | $(OUT)
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all sysroot install clean run egl test
+.PHONY: all sysroot install clean run egl test dist

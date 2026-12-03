@@ -1,0 +1,142 @@
+# The Palm overlay of the PDK sysroot: what tools/mk-palm-overlay copies from
+# webOS images you own into palm-overlay.tar.xz, which the device installer
+# downloads from where you host it. These files are Palm's (and, for the fonts,
+# their makers') and are not redistributable by LuneOS; this list only names
+# them. It is every file in the sysroot the catalogue was tested against on a
+# BraX3 that is byte-identical to one in webOS 3.0.5 (TouchPad, "305") or 2.1.1
+# (Veer, "veer"), and the links to them.
+#
+#   F <path in the sysroot> <image> <path in that image>
+#   L <path in the sysroot> <link target>
+F usr/lib/libLunaKeymaps.so 305 usr/lib/libLunaKeymaps.so
+F usr/lib/libLunaSysMgrIpc.so 305 usr/lib/libLunaSysMgrIpc.so
+F usr/lib/libPiranha.so 305 usr/lib/libPiranha.so
+F usr/lib/libPmLogLib.so 305 usr/lib/libPmLogLib.so
+F usr/lib/libSDL_image-1.2.so.0.1.6 305 usr/lib/libSDL_image-1.2.so.0.1.6
+F usr/lib/libSDL_mixer-1.2.so.0.10.1 305 usr/lib/libSDL_mixer-1.2.so.0.10.1
+F usr/lib/libSDL_net-1.2.so.0.0.7 305 usr/lib/libSDL_net-1.2.so.0.0.7
+F usr/lib/libSDL_ttf-2.0.so.0.10.0 305 usr/lib/libSDL_ttf-2.0.so.0.10.0
+F usr/lib/libWebOsProxy.so 305 usr/lib/libWebOsProxy.so
+F usr/lib/libaffinity.so.0.0.0 305 usr/lib/libaffinity.so.0.0.0
+F usr/lib/libamrnbcodec.so 305 lib/libamrnbcodec.so
+F usr/lib/libavcodec.so.52.116.0 305 usr/lib/libavcodec.so.52.116.0
+F usr/lib/libavformat.so.52.104.0 305 usr/lib/libavformat.so.52.104.0
+F usr/lib/libavutil.so.50.40.0 305 usr/lib/libavutil.so.50.40.0
+F usr/lib/libcares.so.2.0.0 305 usr/lib/libcares.so.2.0.0
+F usr/lib/libcjson.so 305 usr/lib/libcjson.so
+F usr/lib/libcrypto.so.0.9.8 305 usr/lib/libcrypto.so.0.9.8
+F usr/lib/libcurl.so.4.2.0 305 usr/lib/libcurl.so.4.2.0
+F usr/lib/libdlmalloc.so 305 usr/lib/libdlmalloc.so
+F usr/lib/libexif.so.12.2.1 305 usr/lib/libexif.so.12.2.1
+F usr/lib/libfaac.so.0.0.0 305 usr/lib/libfaac.so.0.0.0
+F usr/lib/libfreetype.so.6.4.0 305 usr/lib/libfreetype.so.6.4.0
+F usr/lib/libgio-2.0.so.0.0.0 305 usr/lib/libgio-2.0.so.0.0.0
+F usr/lib/libglib-2.0.so.0.1600.6 305 usr/lib/libglib-2.0.so.0.1600.6
+F usr/lib/libgmodule-2.0.so.0.1600.6 305 usr/lib/libgmodule-2.0.so.0.1600.6
+F usr/lib/libgobject-2.0.so.0.1600.6 305 usr/lib/libgobject-2.0.so.0.1600.6
+F usr/lib/libgoodabort.so 305 usr/lib/libgoodabort.so
+F usr/lib/libgoodfork.so.0 305 usr/lib/libgoodfork.so.0
+F usr/lib/libgthread-2.0.so.0.1600.6 305 usr/lib/libgthread-2.0.so.0.1600.6
+F usr/lib/libhal.so 305 usr/lib/libhal.so
+F usr/lib/libhelpers-ex.so 305 usr/lib/libhelpers-ex.so
+F usr/lib/libhelpers.so 305 usr/lib/libhelpers.so
+F usr/lib/libhid.so 305 usr/lib/libhid.so
+F usr/lib/libjpeg.so.62.0.0 305 usr/lib/libjpeg.so.62.0.0
+F usr/lib/libluna-prefs.so.0 305 usr/lib/libluna-prefs.so.0
+F usr/lib/liblunaservice.so 305 usr/lib/liblunaservice.so
+F usr/lib/libmedia-api.so 305 usr/lib/libmedia-api.so
+F usr/lib/libmemcpy.so 305 usr/lib/libmemcpy.so
+F usr/lib/libmjson.so 305 usr/lib/libmjson.so
+F usr/lib/libnapp.so 305 usr/lib/libnapp.so
+F usr/lib/libopencore-amrnb.so.0.0.2 305 usr/lib/libopencore-amrnb.so.0.0.2
+F usr/lib/libpalmvibe.so veer usr/lib/libpalmvibe.so
+F usr/lib/libpbnjson_c.so 305 usr/lib/libpbnjson_c.so
+F usr/lib/libpbnjson_cpp.so 305 usr/lib/libpbnjson_cpp.so
+F usr/lib/libpng12.so.0.44.0 305 usr/lib/libpng12.so.0.44.0
+F usr/lib/libpsc.so 305 usr/lib/libpsc.so
+F usr/lib/libsqlite3.so.0.8.6 305 usr/lib/libsqlite3.so.0.8.6
+F usr/lib/libssl.so.0.9.8 305 usr/lib/libssl.so.0.9.8
+F usr/lib/libswscale.so.0.13.0 305 usr/lib/libswscale.so.0.13.0
+F usr/lib/libxml2.so.2.7.2 305 usr/lib/libxml2.so.2.7.2
+F usr/lib/libyajl.so.1.0.7 305 usr/lib/libyajl.so.1.0.7
+F usr/share/fonts/Dotum_nb.ttf 305 usr/share/fonts/Dotum_nb.ttf
+F usr/share/fonts/HeiS_nb.ttf 305 usr/share/fonts/HeiS_nb.ttf
+F usr/share/fonts/HeiT_nb.ttf 305 usr/share/fonts/HeiT_nb.ttf
+F usr/share/fonts/Heisei_Kaku_Gothic_nb.ttf 305 usr/share/fonts/Heisei_Kaku_Gothic_nb.ttf
+F usr/share/fonts/Prelude-Bold.ttf 305 usr/share/fonts/Prelude-Bold.ttf
+F usr/share/fonts/Prelude-BoldOblique.ttf 305 usr/share/fonts/Prelude-BoldOblique.ttf
+F usr/share/fonts/Prelude-Medium.ttf 305 usr/share/fonts/Prelude-Medium.ttf
+F usr/share/fonts/Prelude-MediumOblique.ttf 305 usr/share/fonts/Prelude-MediumOblique.ttf
+F usr/share/fonts/PreludeCompWGL-Black.ttf 305 usr/share/fonts/PreludeCompWGL-Black.ttf
+F usr/share/fonts/PreludeCompWGL-BlackItalic.ttf 305 usr/share/fonts/PreludeCompWGL-BlackItalic.ttf
+F usr/share/fonts/PreludeCompWGL-Bold.ttf 305 usr/share/fonts/PreludeCompWGL-Bold.ttf
+F usr/share/fonts/PreludeCompWGL-BoldItalic.ttf 305 usr/share/fonts/PreludeCompWGL-BoldItalic.ttf
+F usr/share/fonts/PreludeCompWGL-Light.ttf 305 usr/share/fonts/PreludeCompWGL-Light.ttf
+F usr/share/fonts/PreludeCompWGL-LightItalic.ttf 305 usr/share/fonts/PreludeCompWGL-LightItalic.ttf
+F usr/share/fonts/PreludeCompWGL-Medium.ttf 305 usr/share/fonts/PreludeCompWGL-Medium.ttf
+F usr/share/fonts/PreludeCompWGL-MediumItalic.ttf 305 usr/share/fonts/PreludeCompWGL-MediumItalic.ttf
+F usr/share/fonts/PreludeCondWGL-Black.ttf 305 usr/share/fonts/PreludeCondWGL-Black.ttf
+F usr/share/fonts/PreludeCondWGL-BlackItalic.ttf 305 usr/share/fonts/PreludeCondWGL-BlackItalic.ttf
+F usr/share/fonts/PreludeCondWGL-Bold.ttf 305 usr/share/fonts/PreludeCondWGL-Bold.ttf
+F usr/share/fonts/PreludeCondWGL-BoldItalic.ttf 305 usr/share/fonts/PreludeCondWGL-BoldItalic.ttf
+F usr/share/fonts/PreludeCondWGL-Light.ttf 305 usr/share/fonts/PreludeCondWGL-Light.ttf
+F usr/share/fonts/PreludeCondWGL-LightItalic.ttf 305 usr/share/fonts/PreludeCondWGL-LightItalic.ttf
+F usr/share/fonts/PreludeCondWGL-Medium.ttf 305 usr/share/fonts/PreludeCondWGL-Medium.ttf
+F usr/share/fonts/PreludeCondWGL-MediumItalic.ttf 305 usr/share/fonts/PreludeCondWGL-MediumItalic.ttf
+F usr/share/fonts/PreludeCondensed-Bold.ttf 305 usr/share/fonts/PreludeCondensed-Bold.ttf
+F usr/share/fonts/PreludeCondensed-Medium.ttf 305 usr/share/fonts/PreludeCondensed-Medium.ttf
+F usr/share/fonts/PreludeWGL-Black.ttf 305 usr/share/fonts/PreludeWGL-Black.ttf
+F usr/share/fonts/PreludeWGL-BlackItalic.ttf 305 usr/share/fonts/PreludeWGL-BlackItalic.ttf
+F usr/share/fonts/PreludeWGL-Bold.ttf 305 usr/share/fonts/PreludeWGL-Bold.ttf
+F usr/share/fonts/PreludeWGL-BoldItalic.ttf 305 usr/share/fonts/PreludeWGL-BoldItalic.ttf
+F usr/share/fonts/PreludeWGL-Light.ttf 305 usr/share/fonts/PreludeWGL-Light.ttf
+F usr/share/fonts/PreludeWGL-LightItalic.ttf 305 usr/share/fonts/PreludeWGL-LightItalic.ttf
+F usr/share/fonts/PreludeWGL-Medium.ttf 305 usr/share/fonts/PreludeWGL-Medium.ttf
+F usr/share/fonts/PreludeWGL-MediumItalic.ttf 305 usr/share/fonts/PreludeWGL-MediumItalic.ttf
+F usr/share/fonts/arial.ttf 305 usr/share/fonts/arial.ttf
+F usr/share/fonts/arialbd.ttf 305 usr/share/fonts/arialbd.ttf
+F usr/share/fonts/arialbi.ttf 305 usr/share/fonts/arialbi.ttf
+F usr/share/fonts/ariali.ttf 305 usr/share/fonts/ariali.ttf
+F usr/share/fonts/cour.ttf 305 usr/share/fonts/cour.ttf
+F usr/share/fonts/courbd.ttf 305 usr/share/fonts/courbd.ttf
+F usr/share/fonts/courbi.ttf 305 usr/share/fonts/courbi.ttf
+F usr/share/fonts/couri.ttf 305 usr/share/fonts/couri.ttf
+F usr/share/fonts/georgia.ttf 305 usr/share/fonts/georgia.ttf
+F usr/share/fonts/georgiab.ttf 305 usr/share/fonts/georgiab.ttf
+F usr/share/fonts/georgiai.ttf 305 usr/share/fonts/georgiai.ttf
+F usr/share/fonts/georgiaz.ttf 305 usr/share/fonts/georgiaz.ttf
+F usr/share/fonts/lucon.ttf 305 usr/share/fonts/lucon.ttf
+F usr/share/fonts/times.ttf 305 usr/share/fonts/times.ttf
+F usr/share/fonts/timesbd.ttf 305 usr/share/fonts/timesbd.ttf
+F usr/share/fonts/timesbi.ttf 305 usr/share/fonts/timesbi.ttf
+F usr/share/fonts/timesi.ttf 305 usr/share/fonts/timesi.ttf
+F usr/share/fonts/verdana.ttf 305 usr/share/fonts/verdana.ttf
+F usr/share/fonts/verdanab.ttf 305 usr/share/fonts/verdanab.ttf
+F usr/share/fonts/verdanabi.ttf 305 usr/share/fonts/verdanabi.ttf
+F usr/share/fonts/verdanai.ttf 305 usr/share/fonts/verdanai.ttf
+L usr/lib/libSDL_image-1.2.so.0 libSDL_image-1.2.so.0.1.6
+L usr/lib/libSDL_mixer-1.2.so.0 libSDL_mixer-1.2.so.0.10.1
+L usr/lib/libSDL_net-1.2.so.0 libSDL_net-1.2.so.0.0.7
+L usr/lib/libSDL_ttf-2.0.so.0 libSDL_ttf-2.0.so.0.10.0
+L usr/lib/libaffinity.so.0 libaffinity.so.0.0.0
+L usr/lib/libamrnb.so.3 libamrnbcodec.so
+L usr/lib/libavcodec.so.52 libavcodec.so.52.116.0
+L usr/lib/libavformat.so.52 libavformat.so.52.104.0
+L usr/lib/libavutil.so.50 libavutil.so.50.40.0
+L usr/lib/libcares.so.2 libcares.so.2.0.0
+L usr/lib/libcurl.so.4 libcurl.so.4.2.0
+L usr/lib/libexif.so.12 libexif.so.12.2.1
+L usr/lib/libfaac.so.0 libfaac.so.0.0.0
+L usr/lib/libfreetype.so.6 libfreetype.so.6.4.0
+L usr/lib/libgio-2.0.so.0 libgio-2.0.so.0.0.0
+L usr/lib/libglib-2.0.so.0 libglib-2.0.so.0.1600.6
+L usr/lib/libgmodule-2.0.so.0 libgmodule-2.0.so.0.1600.6
+L usr/lib/libgobject-2.0.so.0 libgobject-2.0.so.0.1600.6
+L usr/lib/libgthread-2.0.so.0 libgthread-2.0.so.0.1600.6
+L usr/lib/libjpeg.so.62 libjpeg.so.62.0.0
+L usr/lib/libluna-prefs.so libluna-prefs.so.0
+L usr/lib/libopencore-amrnb.so.0 libopencore-amrnb.so.0.0.2
+L usr/lib/libpng12.so.0 libpng12.so.0.44.0
+L usr/lib/libsqlite3.so.0 libsqlite3.so.0.8.6
+L usr/lib/libswscale.so.0 libswscale.so.0.13.0
+L usr/lib/libyajl.so.1 libyajl.so.1.0.7

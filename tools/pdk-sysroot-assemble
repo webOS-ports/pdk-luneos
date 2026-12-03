@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""Assemble the PDK runtime: the soft-float sysroot legacy webOS PDK titles run
+in, and pdk-luneos's own pieces, from three downloads.
+
+  1. Debian bookworm armel packages, exactly the files debian-armel.lock pins
+     (from deb.debian.org, or snapshot.debian.org once a point release has
+     replaced them there).
+  2. The Palm overlay: the libraries and fonts of webOS 3.0.5 (and Veer 2.1.1)
+     that have no free replacement. Not redistributable by LuneOS; the owner
+     supplies the URL, and its SHA-256.
+  3. pdk-luneos's armel build (make dist): the Palm-API shims and pdk-run.
+
+Runs on the device (stdlib Python only: no dpkg, bash or patchelf there) and on
+a build host. It writes DEST/sysroot and DEST/pdk-run into DEST.new and only
+then swaps it with DEST, so a failed or interrupted run leaves what was there.
+
+Every download is checked against its pinned size and SHA-256 before it is
+used, and every archive is unpacked with tarfile's "tar" filter: no member may
+land outside the tree, whatever its name or the links already in it.
+
+Progress goes to stdout as lines "progress PERCENT DONE TOTAL WHAT", for
+pdk-install's dashboard; everything else as plain lines.
+
+Usage:
+  pdk-sysroot-assemble --dest /var/lib/pdk --lock debian-armel.lock \\
+      --overlay URL --overlay-sha256 HEX [--overlay-size N] \\
+      --shims URL --shims-sha256 HEX [--shims-size N] [--cache DIR] [--keep-cache]
+URLs may also be local paths. --overlay none leaves the Palm overlay out
+(fewer titles run).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tarfile
+import time
+import urllib.parse
+import urllib.request
+
+MIRROR = "https://deb.debian.org/debian"
+SNAPSHOT = "https://snapshot.debian.org/archive/debian/{stamp}"
+MA = "arm-linux-gnueabi"
+CHUNK = 1 << 16
+
+
+class Failure(Exception):
+    """Something the owner should be told; the message says what."""
+
+
+# ------------------------------------------------------------------ progress
+class Progress:
+    """Turns bytes fetched and steps done into one percentage."""
+
+    def __init__(self, total_bytes, out=None):
+        self.total = max(1, total_bytes)
+        self.done = 0
+        self.out = out
+        self.last = (-1, 0.0)
+
+    def add(self, n, what, force=False):
+        self.done = max(0, min(self.total, self.done + n))
+        # downloads are 90% of the run; the last 10% is unpacking and linking
+        pct = int(self.done * 90 / self.total)
+        now = time.monotonic()
+        if force or pct != self.last[0] or now - self.last[1] > 2:
+            self.last = (pct, now)
+            self.report(pct, what)
+
+    def report(self, pct, what):
+        print(f"progress {pct} {self.done} {self.total} {what}", file=self.out or sys.stdout,
+              flush=True)
+
+
+# ------------------------------------------------------------------ the lock
+def read_lock(path):
+    """(snapshot stamp or None, [(package, version, size, sha256, pool path)])."""
+    stamp, entries = None, []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            if parts[0] == "snapshot" and len(parts) == 2:
+                stamp = parts[1]
+                continue
+            if len(parts) != 5:
+                raise Failure(f"{path}:{n}: expected 5 fields, got {len(parts)}")
+            pkg, ver, size, sha, pool = parts
+            if not size.isdigit() or len(sha) != 64 or not all(c in "0123456789abcdef" for c in sha):
+                raise Failure(f"{path}:{n}: bad size or checksum for {pkg}")
+            if pool.startswith("/") or ".." in pool.split("/"):
+                raise Failure(f"{path}:{n}: bad path {pool}")
+            entries.append((pkg, ver, int(size), sha, pool))
+    if not entries:
+        raise Failure(f"{path}: no packages")
+    return stamp, entries
+
+
+# ------------------------------------------------------------------ downloads
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(CHUNK), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def is_url(s):
+    return urllib.parse.urlparse(s).scheme in ("http", "https", "file")
+
+
+def fetch(sources, dest, size, sha, progress, what):
+    """Put the file with this checksum at dest, from the first source that has
+    it. size may be None (the overlay and shims). A file already at dest that
+    matches is used as it is."""
+    if os.path.isfile(dest) and (size is None or os.path.getsize(dest) == size) \
+            and sha256_file(dest) == sha:
+        progress.add(size or os.path.getsize(dest), what)
+        return dest
+    errors = []
+    for src in sources:
+        part = dest + ".part"
+        got = 0
+        try:
+            if is_url(src):
+                req = urllib.request.Request(src, headers={"User-Agent": "pdk-sysroot-assemble"})
+                with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as o:
+                    while b := r.read(CHUNK):
+                        o.write(b)
+                        got += len(b)
+                        if size is not None and got > size:
+                            raise Failure("larger than pinned")
+                        progress.add(len(b), what)
+            else:
+                shutil.copyfile(src, part)
+                got = os.path.getsize(part)
+                progress.add(got, what)
+            if size is not None and got != size:
+                raise Failure(f"{got} bytes, pinned {size}")
+            h = sha256_file(part)
+            if h != sha:
+                raise Failure(f"checksum {h}, pinned {sha}")
+            os.replace(part, dest)
+            return dest
+        except (OSError, Failure, ValueError) as e:
+            progress.add(-got, what)   # it will be counted again from the next source
+            errors.append(f"{src}: {e}")
+            try:
+                os.unlink(part)
+            except FileNotFoundError:
+                pass
+    raise Failure(f"could not fetch {what}: " + "; ".join(errors))
+
+
+# ------------------------------------------------------------------ unpacking
+def ar_member(path, prefix):
+    """(offset, size, name) of the first member of an ar archive (a .deb)
+    whose name starts with prefix."""
+    with open(path, "rb") as f:
+        if f.read(8) != b"!<arch>\n":
+            raise Failure(f"{os.path.basename(path)} is not a Debian package")
+        while True:
+            hdr = f.read(60)
+            if len(hdr) < 60:
+                break
+            if hdr[58:60] != b"`\n":
+                raise Failure(f"{os.path.basename(path)}: bad ar header")
+            name = hdr[:16].decode("ascii", "replace").strip().rstrip("/")
+            try:
+                size = int(hdr[48:58].decode("ascii").strip())
+            except ValueError:
+                raise Failure(f"{os.path.basename(path)}: bad ar member size") from None
+            if size < 0:
+                raise Failure(f"{os.path.basename(path)}: bad ar member size")
+            off = f.tell()
+            if name.startswith(prefix):
+                return off, size, name
+            f.seek(size + (size & 1), os.SEEK_CUR)
+    raise Failure(f"{os.path.basename(path)} has no {prefix}*")
+
+
+class Slice:
+    """A read-only window on a file: a .deb's data.tar for tarfile."""
+
+    def __init__(self, f, off, size):
+        self.f, self.off, self.size, self.pos = f, off, size, 0
+
+    def read(self, n=-1):
+        if n is None or n < 0 or n > self.size - self.pos:
+            n = self.size - self.pos
+        self.f.seek(self.off + self.pos)
+        b = self.f.read(n)
+        self.pos += len(b)
+        return b
+
+    def seek(self, pos, whence=0):
+        base = {0: 0, 1: self.pos, 2: self.size}[whence]
+        self.pos = max(0, min(self.size, base + pos))
+        return self.pos
+
+    def tell(self):
+        return self.pos
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+
+def extract(tf, root):
+    """Unpack every member of tf under root. A member replaces whatever is at
+    its path - a file, or a symlink, which is removed rather than written
+    through - except that a directory stays a directory. tarfile's "tar" filter
+    refuses anything that would land outside root."""
+    for m in tf:
+        name = m.name.lstrip("/")
+        while name.startswith("./"):
+            name = name[2:]
+        if name in ("", "."):
+            continue
+        target = os.path.join(root, name)
+        if not m.isdir() and os.path.lexists(target) and not (
+                os.path.isdir(target) and not os.path.islink(target)):
+            os.unlink(target)
+        try:
+            tf.extract(m, root, set_attrs=not m.issym(), filter="tar")
+        except tarfile.FilterError as e:
+            raise Failure(f"refused {m.name}: {e}") from None
+
+
+def unpack_deb(deb, root):
+    off, size, name = ar_member(deb, "data.tar")
+    modes = {"data.tar": "r:", "data.tar.gz": "r:gz", "data.tar.xz": "r:xz", "data.tar.bz2": "r:bz2"}
+    if name not in modes:
+        raise Failure(f"{os.path.basename(deb)}: {name} is not a compression this can read")
+    with open(deb, "rb") as f, tarfile.open(fileobj=Slice(f, off, size), mode=modes[name]) as tf:
+        extract(tf, root)
+
+
+def unpack_tar(path, root):
+    with tarfile.open(path, "r:*") as tf:
+        extract(tf, root)
+
+
+# ------------------------------------------------------------------ the tree
+def copy_entry(src, dst, seen):
+    """cp -a for one entry: a symlink stays a symlink, a directory is merged,
+    and files hard-linked to each other stay so (seen maps an inode to its
+    first copy). Mesa's DRI driver is one 19 MB file under 35 names."""
+    if os.path.islink(src):
+        if os.path.lexists(dst) and not (os.path.isdir(dst) and not os.path.islink(dst)):
+            os.unlink(dst)
+        if not os.path.lexists(dst):
+            os.symlink(os.readlink(src), dst)
+    elif os.path.isdir(src):
+        if os.path.lexists(dst) and not os.path.isdir(dst):
+            os.unlink(dst)
+        os.makedirs(dst, exist_ok=True)
+        for e in sorted(os.listdir(src)):
+            copy_entry(os.path.join(src, e), os.path.join(dst, e), seen)
+    else:
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        st = os.lstat(src)
+        key = (st.st_dev, st.st_ino)
+        if st.st_nlink > 1 and key in seen:
+            os.link(seen[key], dst)
+            return
+        shutil.copy2(src, dst, follow_symlinks=False)
+        seen[key] = dst
+
+
+def flatten(root):
+    """The 2011 loader knows nothing about multiarch: copy each multiarch
+    directory's contents up a level (the directories themselves stay)."""
+    seen = {}
+    for base in ("usr/lib", "lib", "usr/include"):
+        ma = os.path.join(root, base, MA)
+        if os.path.isdir(ma) and not os.path.islink(ma):
+            for e in sorted(os.listdir(ma)):
+                copy_entry(os.path.join(ma, e), os.path.join(root, base, e), seen)
+
+
+def link(d, name, target, only_if_missing=False):
+    p = os.path.join(d, name)
+    if os.path.lexists(p):
+        if only_if_missing:
+            return
+        os.unlink(p)
+    os.symlink(target, p)
+
+
+def finish_tree(sysroot, log):
+    """The links mk-sysroot.sh made, in its order. Each is described there."""
+    lib = os.path.join(sysroot, "usr/lib")
+
+    def has(n):
+        return os.path.lexists(os.path.join(lib, n))
+
+    # the legacy GL sonames point at Mesa (our libGLES_CM.so replaces its link later)
+    link(lib, "libEGL.so", "libEGL.so.1")
+    link(lib, "libGLESv2.so", "libGLESv2.so.2")
+    link(lib, "libGLES_CM.so", "libGLESv1_CM.so.1")
+    # sdl12-compat under the name the shim links, so the shim can be libSDL-1.2.so.0;
+    # the loader finds a library by file name, so no soname change is needed
+    # (Debian keeps it in usr/lib/sdl12-compat/, out of the loader's way)
+    compat = sorted(os.path.join(d, n) for d in (os.path.join(lib, "sdl12-compat"), lib)
+                    if os.path.isdir(d) for n in os.listdir(d)
+                    if n.startswith("libSDL-1.2.so.1.2.") and not os.path.islink(os.path.join(d, n)))
+    if not compat:
+        raise Failure("sdl12-compat (libSDL-1.2.so.1.2.*) is not in the sysroot")
+    shutil.copy2(compat[0], os.path.join(lib, "libSDL12compat.so.0"))
+    # retired sonames some titles still link: the same library, an older name
+    if has("libpng12.so.0"):
+        link(lib, "libpng.so.3", "libpng12.so.0")
+    expat = sorted(n for n in os.listdir(lib) if n.startswith("libexpat.so.1"))
+    if expat:
+        link(lib, "libexpat.so.0", expat[0])
+    # Palm's device had unversioned names, and titles link them
+    for n, t in (("libSDL_image.so", "libSDL_image-1.2.so.0"), ("libSDL_mixer.so", "libSDL_mixer-1.2.so.0"),
+                 ("libSDL_ttf.so", "libSDL_ttf-2.0.so.0"), ("libSDL_net.so", "libSDL_net-1.2.so.0")):
+        link(lib, n, t)
+    link(lib, "libstdc++.so", "libstdc++.so.6", only_if_missing=True)
+    link(lib, "libz.so.1", "../../lib/libz.so.1", only_if_missing=True)
+    link(lib, "libz.so", "libz.so.1")
+    libroot = os.path.join(sysroot, "lib")
+    top = os.listdir(libroot) if os.path.isdir(libroot) else []
+    for n in ("libgcc_s", "libm", "libdl", "libpthread", "librt"):
+        if has(n + ".so"):
+            continue
+        cands = sorted(e for e in top if e.startswith(n + ".so.") and e[len(n) + 4:].isdigit())
+        if cands:
+            link(lib, n + ".so", "../../lib/" + cands[0])
+    # com.gameloft.app.tennis links libamrnb.so.3; it is Palm's amrnb codec
+    if has("libamrnbcodec.so"):
+        link(lib, "libamrnb.so.3", "libamrnbcodec.so")
+    log("links made")
+
+
+def install_shims(stage, shims, log):
+    """pdk-luneos's dist tarball: pdk-run and sysroot/usr/lib/*, over the tree."""
+    unpack_tar(shims, stage)
+    run = os.path.join(stage, "pdk-run")
+    if not os.path.isfile(run):
+        raise Failure("the shims tarball has no pdk-run")
+    os.chmod(run, 0o755)
+    for n in ("libpdl.so", "libSDL-1.2.so.0", "libGLES_CM.so"):
+        p = os.path.join(stage, "sysroot/usr/lib", n)
+        if not os.path.isfile(p) or os.path.islink(p):
+            raise Failure(f"the shims tarball has no {n}")
+    log("shims installed")
+
+
+def swap_in(stage, dest):
+    """Replace dest with stage, keeping dest until stage is in place."""
+    old = dest + ".old"
+    if os.path.lexists(old):
+        shutil.rmtree(old)
+    if os.path.lexists(dest):
+        os.rename(dest, old)
+    os.rename(stage, dest)
+    if os.path.lexists(old):
+        shutil.rmtree(old)
+
+
+def assemble(a, progress, log):
+    stamp, entries = read_lock(a.lock)
+    cache = a.cache or a.dest + ".cache"
+    os.makedirs(cache, exist_ok=True)
+    stage = a.dest + ".new"
+    if os.path.lexists(stage):
+        shutil.rmtree(stage)
+    sysroot = os.path.join(stage, "sysroot")
+    os.makedirs(sysroot)
+
+    mirrors = [a.mirror] + ([SNAPSHOT.format(stamp=stamp)] if stamp else [])
+    debs = []
+    for pkg, _ver, size, sha, pool in entries:
+        dst = os.path.join(cache, os.path.basename(pool))
+        fetch([f"{m.rstrip('/')}/{pool}" for m in mirrors], dst, size, sha, progress, pkg)
+        debs.append(dst)
+    overlay = None
+    if a.overlay != "none":
+        overlay = fetch([a.overlay], os.path.join(cache, "palm-overlay.tar.xz"), a.overlay_size,
+                        a.overlay_sha256, progress, "Palm libraries")
+    shims = fetch([a.shims], os.path.join(cache, "pdk-luneos-armel.tar.xz"), a.shims_size,
+                  a.shims_sha256, progress, "pdk-luneos")
+    log(f"downloaded {len(debs)} packages" + (", the Palm overlay" if overlay else "") + " and pdk-luneos")
+
+    progress.report(90, "unpacking")
+    for d in debs:
+        unpack_deb(d, sysroot)
+    flatten(sysroot)
+    progress.report(94, "unpacking")
+    if overlay:
+        unpack_tar(overlay, sysroot)
+    finish_tree(sysroot, log)
+    install_shims(stage, shims, log)
+    progress.report(98, "finishing")
+
+    with open(os.path.join(stage, "installed.json"), "w", encoding="utf-8") as f:
+        json.dump({"lock": sha256_file(a.lock), "packages": len(entries),
+                   "overlay": a.overlay_sha256 if overlay else None,
+                   "shims": a.shims_sha256, "time": int(time.time())}, f)
+    swap_in(stage, a.dest)
+    if not a.keep_cache:
+        shutil.rmtree(cache, ignore_errors=True)
+    progress.report(100, "done")
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
+    ap.add_argument("--dest", required=True)
+    ap.add_argument("--lock", required=True)
+    ap.add_argument("--overlay", required=True)
+    ap.add_argument("--overlay-sha256", default="")
+    ap.add_argument("--shims", required=True)
+    ap.add_argument("--shims-sha256", required=True)
+    ap.add_argument("--overlay-size", type=int, help="pinned size, for progress and a check")
+    ap.add_argument("--shims-size", type=int, help="pinned size, for progress and a check")
+    ap.add_argument("--cache")
+    ap.add_argument("--keep-cache", action="store_true")
+    ap.add_argument("--mirror", default=MIRROR)
+    a = ap.parse_args(argv)
+    for k in ("shims_sha256",) + (("overlay_sha256",) if a.overlay != "none" else ()):
+        v = getattr(a, k)
+        if len(v) != 64 or not all(c in "0123456789abcdef" for c in v):
+            ap.error(f"--{k.replace('_', '-')} needs a SHA-256 in lower-case hex")
+    a.dest = os.path.abspath(a.dest.rstrip("/"))
+    return a
+
+
+def main(argv=None):
+    a = parse_args(sys.argv[1:] if argv is None else argv)
+
+    def log(m):
+        print(m, flush=True)
+
+    try:
+        _, entries = read_lock(a.lock)
+        extra = (a.overlay_size or 0) if a.overlay != "none" else 0
+        progress = Progress(sum(e[2] for e in entries) + extra + (a.shims_size or 0))
+        assemble(a, progress, log)
+    except Failure as e:
+        print(f"error {e}", flush=True)
+        return 1
+    except OSError as e:
+        print(f"error {e.strerror or e}: {e.filename or ''}".rstrip(": "), flush=True)
+        return 1
+    log(f"installed in {a.dest}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

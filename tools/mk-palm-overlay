@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Build palm-overlay.tar.xz, the Palm part of the PDK sysroot, from webOS
+images you own.
+
+Copies the files tools/palm-overlay.list names out of an extracted webOS 3.0.5
+TouchPad root file system and a Veer 2.1.1 one, makes the links it lists, and
+packs them with paths relative to the sysroot. Entries are sorted, owned by
+root and dated 2011-10-01, so the same images give the same tarball and
+SHA-256: that checksum is what the device installer is pinned to.
+
+The result is not redistributable by LuneOS. Host it where your installs can
+fetch it and give its URL, SHA-256 and size to the pdk-tools recipe.
+
+Usage: tools/mk-palm-overlay --touchpad ROOTFS --veer ROOTFS [--out FILE]
+"""
+
+import argparse
+import hashlib
+import io
+import lzma
+import os
+import sys
+import tarfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MTIME = 1317427200   # 2011-10-01 00:00:00 UTC
+
+
+def read_list(path):
+    entries = []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            p = line.split()
+            ok = (p[0] == "F" and len(p) == 4 and p[2] in ("305", "veer")) or (p[0] == "L" and len(p) == 3)
+            if not ok or p[1].startswith("/") or ".." in p[1].split("/"):
+                raise SystemExit(f"{path}:{n}: cannot read this entry")
+            entries.append(p)
+    return entries
+
+
+def tar_info(name, mode, kind=tarfile.REGTYPE):
+    ti = tarfile.TarInfo(name)
+    ti.type, ti.mode, ti.mtime = kind, mode, MTIME
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = "root"
+    return ti
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
+    ap.add_argument("--touchpad", required=True, help="extracted webOS 3.0.5 TouchPad rootfs")
+    ap.add_argument("--veer", required=True, help="extracted webOS 2.1.1 Veer rootfs")
+    ap.add_argument("--list", default=os.path.join(HERE, "palm-overlay.list"))
+    ap.add_argument("--out", default="palm-overlay.tar.xz")
+    a = ap.parse_args()
+    roots = {"305": a.touchpad, "veer": a.veer}
+
+    entries = read_list(a.list)
+    dirs = {os.path.dirname(e[1]) for e in entries}
+    for d in list(dirs):
+        while d:
+            dirs.add(d)
+            d = os.path.dirname(d)
+    missing = [f"{e[2]}:{e[3]}" for e in entries
+               if e[0] == "F" and not os.path.isfile(os.path.join(roots[e[2]], e[3]))]
+    if missing:
+        raise SystemExit("mk-palm-overlay: not in the images: " + " ".join(missing))
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as tf:
+        for d in sorted(dirs - {""}):
+            tf.addfile(tar_info(d, 0o755, tarfile.DIRTYPE))
+        for e in sorted(entries, key=lambda e: e[1]):
+            if e[0] == "F":
+                with open(os.path.join(roots[e[2]], e[3]), "rb") as f:
+                    data = f.read()
+                ti = tar_info(e[1], 0o644)
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+            else:
+                ti = tar_info(e[1], 0o777, tarfile.SYMTYPE)
+                ti.linkname = e[2]
+                tf.addfile(ti)
+    data = lzma.compress(buf.getvalue(), preset=9 | lzma.PRESET_EXTREME)
+    tmp = a.out + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, a.out)
+    print(f"{hashlib.sha256(data).hexdigest()}  {a.out}  ({len(data)} bytes, "
+          f"{sum(e[0] == 'F' for e in entries)} files, {sum(e[0] == 'L' for e in entries)} links)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

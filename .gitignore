@@ -31,3 +31,4 @@ games/
 *.so.bak
 *.log
 *.core
+__pycache__/
