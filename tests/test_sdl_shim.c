@@ -212,6 +212,33 @@ static void oversized_software_mode_clamped_on_failure(void)
     CHECK(pdkshim_mode_w == 720 && pdkshim_mode_h == 1612);
 }
 
+// A software title asking for the native screen gets the screen of the one
+// device it was made for, scaled to the panel...
+static void native_request_gets_its_device_screen(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    setenv("PDK_DEVICES", "101", 1);
+    CHECK(SDL_SetVideoMode(0, 0, 32, 0) != NULL);
+    CHECK(stub_mode_w == 320 && stub_mode_h == 480);
+    CHECK(stub_mode_flags & SDL_FULLSCREEN);
+    CHECK(pdkshim_mode_w == 320 && pdkshim_mode_h == 480);
+}
+
+// ...and the panel when that is not known.
+static void native_request_gets_the_panel(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    unsetenv("PDK_DEVICES");
+    unsetenv("PDK_ART_SCREEN");
+    CHECK(SDL_SetVideoMode(0, 0, 32, 0) != NULL);
+    CHECK(stub_mode_w == 720 && stub_mode_h == 1612);
+    CHECK(!(stub_mode_flags & SDL_FULLSCREEN));
+}
+
 // A mode that fits is not retried when SDL fails it.
 static void fitting_mode_failure_returned(void)
 {
@@ -262,6 +289,8 @@ int main(void)
     failed += run("an oversized software mode is clamped if SDL refuses it",
                   oversized_software_mode_clamped_on_failure);
     failed += run("a fitting mode SDL refuses is not retried", fitting_mode_failure_returned);
+    failed += run("a native request gets its device's screen", native_request_gets_its_device_screen);
+    failed += run("a native request gets the panel otherwise", native_request_gets_the_panel);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

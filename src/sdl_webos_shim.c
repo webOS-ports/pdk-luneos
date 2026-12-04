@@ -272,10 +272,15 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         // On webOS, 0 width/height meant "give me the native resolution". Stock
         // SDL 1.2 has no such convention and sdl12-compat passes it through to
         // SDL2, which cannot create a 0x0 window - so resolve it here.
+        // A software title made for one device gets that device's screen, as a GL
+        // title does below: Hypnotoad asks for 0x0 and draws a Pre's 320x480 into
+        // whatever it is given, so given the panel it filled one corner of it.
         if (w <= 0 || h <= 0) {
-            TRACE("SetVideoMode: native-resolution request (%dx%d) -> %dx%d", w, h, sw, sh);
             w = sw;
             h = sh;
+            if (!gl_begin)
+                present_device_screen(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h);
+            TRACE("SetVideoMode: native-resolution request -> %dx%d", w, h);
         }
 
         // Some titles then ask for a mode larger than the panel (Make a Scene asks
