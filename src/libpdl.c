@@ -110,12 +110,13 @@ static PDL_Err copy_out(const char *value, char *buffer, int bufferLen)
 {
     if (!buffer || bufferLen <= 0) return PDL_INVALIDPARAMETER;
     if (!value) { buffer[0] = '\0'; return PDL_EOTHER; }
-    if ((int)strlen(value) + 1 > bufferLen) {
-        snprintf(buffer, (size_t)bufferLen, "%s", value);
-        return PDL_BUFFERTOOSMALL;
-    }
-    strcpy(buffer, value);
-    return PDL_NOERROR;
+    size_t len = strlen(value), room = (size_t)bufferLen;
+    // as much as fits, always terminated (memcpy, as GCC flags a snprintf
+    // that truncates on purpose)
+    size_t n = len < room ? len : room - 1;
+    memcpy(buffer, value, n);
+    buffer[n] = '\0';
+    return len < room ? PDL_NOERROR : PDL_BUFFERTOOSMALL;
 }
 
 // Pull a value out of LuneOS's systemprefs.db. It is a SQLite file, but the rows we
@@ -416,7 +417,16 @@ PDL_Err PDL_GetAppinfoValue(const char *name, char *buffer, int bufferLen)
 PDL_Err PDL_GetCallingPath(char *buffer, int bufferLen)
 {
     const char *dir = app_dir();
-    return dir ? copy_out(dir, buffer, bufferLen) : PDL_EOTHER;
+    if (!dir) return PDL_EOTHER;
+    // with a trailing slash: games append to it directly. Quell formats
+    // "%sassets/%s/%s", and without the slash looked for
+    // .../com.fallentreegames.quellhdassets/..., found no texture and retried
+    // it for ever, writing gigabytes of log and never opening a window. Games
+    // that add their own slash get "//", which is the same path.
+    char path[PATH_MAX + 1];
+    size_t n = strlen(dir);
+    snprintf(path, sizeof(path), "%s%s", dir, (n && dir[n - 1] == '/') ? "" : "/");
+    return copy_out(path, buffer, bufferLen);
 }
 
 const char *PDL_GetKeyName(PDL_key Key)
@@ -526,8 +536,13 @@ PDL_Err PDL_LaunchEmailTo(const char *Subject, const char *Body,
 
 PDL_Err PDL_NotifyMusicPlaying(PDL_bool MusicPlaying)
 {
-    if (!MusicPlaying) return PDL_NOERROR;
-    ls_call("palm://com.palm.mediad/service/pauseAllMediaPlayback", "{}");
+    // only when the music starts: Quell says so every frame, and each call
+    // forks the game to run luna-send, which held it to a few frames a second
+    static int playing;
+    int was = playing;
+    playing = MusicPlaying ? 1 : 0;
+    if (playing && !was)
+        ls_call("palm://com.palm.mediad/service/pauseAllMediaPlayback", "{}");
     return PDL_NOERROR;
 }
 

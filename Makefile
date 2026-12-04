@@ -139,7 +139,7 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
-      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec
+      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
@@ -147,6 +147,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_sdl_shim
 	$(OUT)/test_pmlog_lock
 	$(OUT)/test_vfpvec
+	$(OUT)/test_libpdl
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
 
@@ -218,6 +219,18 @@ $(OUT)/pmlogtest/libpmloglock.so: src/pmlog_lock.c $(OUT)/pmlogtest/libPmLogLib.
 $(OUT)/test_pmlog_lock: tests/test_pmlog_lock.c $(OUT)/pmlogtest/libpmloglock.so $(OUT)/pmlogtest/libPmLogLib.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_pmlog_lock.c \
 	    $(OUT)/pmlogtest/libpmloglock.so $(OUT)/pmlogtest/libPmLogLib.so -Wl,-rpath,'$$ORIGIN/pmlogtest'
+
+# libpdl for the host, in front of the same libPmLogLib stub
+$(OUT)/pdltest/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c \
+                          $(OUT)/pmlogtest/libPmLogLib.so
+	mkdir -p $(OUT)/pdltest/app
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libpdl.so -o $@ \
+	    src/libpdl.c src/present_geom.c src/pmlog_lock.c $(OUT)/pmlogtest/libPmLogLib.so -ldl \
+	    -Wl,-rpath,'$$ORIGIN/../pmlogtest'
+
+$(OUT)/test_libpdl: tests/test_libpdl.c $(OUT)/pdltest/libpdl.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_libpdl.c $(OUT)/pdltest/libpdl.so -ldl \
+	    -Wl,-rpath,'$$ORIGIN/pdltest' -Wl,-rpath-link,$(OUT)/pmlogtest
 
 clean:
 	rm -rf $(OUT)
