@@ -47,16 +47,16 @@ $(OUT):
 # symbols being available transitively - drop them and 7+ titles die at load with
 # "undefined symbol: curl_easy_init". --no-as-needed keeps them recorded even
 # though this libpdl does not call into them itself.
-$(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c -ldl \
+$(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c src/pmlog_lock.c -ldl \
 	    -L$(SYSROOT)/usr/lib -Wl,--no-as-needed \
 	    -l:libcurl.so.4 -l:libssl.so.0.9.8 -l:libcrypto.so.0.9.8 -l:libsqlite3.so.0
 
 # --- SDL 1.2 shim over sdl12-compat ---------------------------------------
 # The stock sdl12-compat has soname libSDL-1.2.so.0, which we want to own, so it
 # is renamed to libSDL12compat.so.0 (done by mk-sysroot.sh) and chained to here.
-$(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c src/present_geom.c src/present_geom.h | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ src/sdl_webos_shim.c src/present_geom.c \
+$(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c src/present_geom.c src/present_geom.h src/palm_glattr.c src/palm_glattr.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c \
 	    -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl
 
 # --- minimal EGL/GLES2 probe (no SDL involved) ----------------------------
@@ -70,7 +70,7 @@ $(OUT)/libGLES_CM.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h src/pr
 
 # --- stub for Palm's media-service video library ---------------------------
 $(OUT)/libSDL_cinema.so: src/sdl_cinema_stub.c | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL_cinema.so -o $@ $<
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL_cinema.so -o $@ $< -pthread
 
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
@@ -129,21 +129,58 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
-test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom
+test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
+      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
+	$(OUT)/test_palm_glattr
+	$(OUT)/test_sdl_shim
+	$(OUT)/test_pmlog_lock
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
 
 $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_present_geom.c src/present_geom.c
 
+$(OUT)/test_palm_glattr: tests/test_palm_glattr.c src/palm_glattr.c src/palm_glattr.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_palm_glattr.c src/palm_glattr.c
+
 $(OUT)/test_texdecode: tests/test_texdecode.c src/texdecode.c src/texdecode.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_texdecode.c src/texdecode.c
 
 $(OUT)/test_cinema_stub: tests/test_cinema_stub.c src/sdl_cinema_stub.c | $(OUT)
-	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ $^ -ldl
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ $^ -ldl -pthread
+
+# The shim as a library in front of a stub that stands in for sdl12-compat and
+# SDL2, in its own directory so the stub's name cannot be mistaken for SDL2.
+$(OUT)/shimtest/libSDL2-2.0.so.0: tests/sdl2_stub.c | $(OUT)
+	mkdir -p $(OUT)/shimtest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libSDL2-2.0.so.0 -o $@ $<
+
+$(OUT)/shimtest/libsdlshim.so: src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c \
+                               src/present_geom.h src/palm_glattr.h | $(OUT)
+	mkdir -p $(OUT)/shimtest
+	$(HOSTCC) -O1 -g -Wall -Wextra -Wno-unused-parameter -fPIC -shared -Wl,-soname,libsdlshim.so -o $@ \
+	    src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c -ldl
+
+$(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libSDL2-2.0.so.0
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_sdl_shim.c \
+	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libSDL2-2.0.so.0 -Wl,-rpath,'$$ORIGIN/shimtest'
+
+# pmlog_lock.c as a library in front of a stub libPmLogLib.so, which it needs,
+# as libpdl needs the real one (through Palm's libcurl and libWebOsProxy).
+$(OUT)/pmlogtest/libPmLogLib.so: tests/pmlog_stub.c | $(OUT)
+	mkdir -p $(OUT)/pmlogtest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -fsemantic-interposition -shared -Wl,-soname,libPmLogLib.so -o $@ $<
+
+$(OUT)/pmlogtest/libpmloglock.so: src/pmlog_lock.c $(OUT)/pmlogtest/libPmLogLib.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libpmloglock.so -o $@ src/pmlog_lock.c \
+	    -Wl,--no-as-needed $(OUT)/pmlogtest/libPmLogLib.so -ldl
+
+$(OUT)/test_pmlog_lock: tests/test_pmlog_lock.c $(OUT)/pmlogtest/libpmloglock.so $(OUT)/pmlogtest/libPmLogLib.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_pmlog_lock.c \
+	    $(OUT)/pmlogtest/libpmloglock.so $(OUT)/pmlogtest/libPmLogLib.so -Wl,-rpath,'$$ORIGIN/pmlogtest'
 
 clean:
 	rm -rf $(OUT)

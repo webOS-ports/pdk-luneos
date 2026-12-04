@@ -28,7 +28,41 @@ shift 2 2>/dev/null || true   # anything left is for the game itself
 # Run from the binary's own directory - games load assets relative to cwd.
 BINDIR=$(dirname "$BIN")
 BINNAME=$(basename "$BIN")
+
+# apkenv packages run an Android NDK game through apkenv's own copy of
+# Android's linker, with the Android 2.3 libraries they ship in libs/webos.
+# Two things a TouchPad did not have stop that linker here, so an apkenv title
+# runs in a mount namespace of its own that puts them out of its sight:
+# - Halium's /system/lib (and /vendor/lib), which it searches before
+#   libs/webos: it loads the device's own libc.so, which needs a newer linker,
+#   and every title stopped on "cannot locate 'android_dlopen_ext'".
+# - /media/internal is noexec, and it unpacks each game's native libraries to
+#   /media/internal/.apkenv/lib (Unity titles: .apkenv/assets/libs) before
+#   mapping them: "failed to map segment". Those directories are backed by
+#   ones on the apps partition instead; savegames stay in /media/internal.
+if [ "$BINNAME" = apkenv ] && [ -d "$APPDIR/libs/webos" ] && [ -z "$PDK_APKENV_NS" ] \
+   && [ -z "$PDK_NO_APKENV_NS" ] && command -v unshare >/dev/null; then
+    export PDK_APKENV_NS=1
+    exec unshare --mount --propagation private /bin/sh -c '
+        for d in /system/lib /vendor/lib; do
+            [ -d "$d" ] && mount -t tmpfs -o size=4k,mode=0755 pdk-apkenv "$d"
+        done
+        exe=${PDK_APKENV_LIBS:-/media/cryptofs/.apkenv-lib}
+        for sub in lib assets; do
+            dir=/media/internal/.apkenv/$sub
+            [ -L "$dir" ] && rm -f "$dir"
+            mkdir -p "$dir" "$exe/$sub" && mount --bind "$exe/$sub" "$dir"
+        done
+        exec /bin/sh "$0" "$@"' "$0" "$APPDIR" "$BIN" "$@"
+fi
 if [ "$BINDIR" != "." ]; then cd "$APPDIR/$BINDIR" || exit 1; else cd "$APPDIR" || exit 1; fi
+# The game is started by its absolute path, so that is its argv[0], as on
+# webOS. Titles build their data paths from it: Modern Combat: Sandstorm swaps
+# its own name in argv[0] for "content/", chdirs there and then prefixes every
+# file with the result. From "./Sandstorm" that prefix is relative to the
+# directory it just entered, so it looks for content/content/data/Res.array
+# and crashes on the missing file.
+ARGV0="$PWD/$BINNAME"
 
 # Screen size. Most titles ask for 0x0 ("native") and the SDL shim resolves it;
 # a few insist on their own. Override per app with PDK_SCREEN_* in the environment.
@@ -289,9 +323,9 @@ case "$NATIVE_OK" in
         # it off) can only be run through the loader, as before.
         INTERP=$(readlink -f /lib/ld-linux.so.3 2>/dev/null)
         if [ -x "./$BINNAME" ] && [ -n "$INTERP" ] && [ "$INTERP" = "$(readlink -f "$LOADER")" ]; then
-            exec "./$BINNAME" "$@"
+            exec "$ARGV0" "$@"
         fi
-        exec "$LOADER" --library-path "$LD_LIBRARY_PATH" "./$BINNAME" "$@"
+        exec "$LOADER" --library-path "$LD_LIBRARY_PATH" "$ARGV0" "$@"
     fi
     echo "pdk-run: no loader in $SYSROOT, falling back to emulation" >&2
     ;;
@@ -312,4 +346,4 @@ QEMU=$(find_qemu) || {
 exec "$QEMU" -L "$SYSROOT" \
     -E LD_LIBRARY_PATH="$LIBPATH" \
     ${PDK_PRELOAD:+-E LD_PRELOAD=$PDK_PRELOAD} \
-    "./$BINNAME" "$@"
+    "$ARGV0" "$@"

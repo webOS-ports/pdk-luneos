@@ -24,14 +24,16 @@
 // video-init failure therefore presents as a null-pointer crash much later.
 //
 // This stub reports a successful init so startup proceeds, accepts every clip,
-// and has CIN_Play end it at once, the way the real library signalled the end of
-// a clip (see CIN_Play), so the game goes on as if its video had played.
+// and has CIN_Play end it straight after, the way the real library signalled the
+// end of a clip (see CIN_Play), so the game goes on as if its video had played.
 
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int verbose(void)
 {
@@ -103,10 +105,30 @@ typedef union {
     uint8_t pad[64];
 } SDL12_Event;
 
-// End the clip at once. SDL_PushEvent is sdl12-compat's, already loaded by the
-// title; if it is not there, there is no event loop to wait in either.
-int CIN_Play(void)
+// End the clip shortly after it starts, from a thread of its own. The real
+// library played the clip and only then posted the event; a title may empty its
+// queue right after CIN_Play and only then wait. Modern Combat: Sandstorm does:
+//
+//     bl    CIN_Play
+//   1: bl   SDL_PollEvent       ; drop whatever is queued
+//     cmp   r0, #0
+//     bne   1b
+//     ...                       ; then SDL_WaitEvent until a key, a tap or
+//                               ; SDL_USEREVENT
+//
+// so an event posted inside CIN_Play is thrown away, and the card stays black
+// until the owner taps it. sdl12-compat's SDL_PushEvent takes its queue lock
+// and SDL_WaitEvent polls the queue, so posting from another thread is safe.
+// SDL_PushEvent is sdl12-compat's, already loaded by the title; if it is not
+// there, there is no event loop to wait in either.
+#define CIN_END_DELAY_MS 100
+
+static void *end_clip(void *unused)
 {
+    (void)unused;
+    const struct timespec delay = { 0, CIN_END_DELAY_MS * 1000000L };
+    nanosleep(&delay, NULL);
+
     int (*push)(void *);
     void *sym = dlsym(RTLD_DEFAULT, "SDL_PushEvent");
     memcpy(&push, &sym, sizeof(push));  // POSIX dlsym idiom, without the ISO C cast
@@ -115,7 +137,23 @@ int CIN_Play(void)
     ev.user.type = SDL12_USEREVENT;
     ev.user.code = CIN_END_OF_CLIP;
     const int r = push ? push(&ev) : -1;
-    TRACE("CIN_Play -> 0 (posted end-of-clip SDL_USEREVENT: %d)", r);
+    TRACE("end of clip: posted SDL_USEREVENT (%d)", r);
+    return NULL;
+}
+
+int CIN_Play(void)
+{
+    pthread_t t;
+    pthread_attr_t attr;
+    int r = pthread_attr_init(&attr);
+    if (r == 0) {
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        r = pthread_create(&t, &attr, end_clip, NULL);
+        pthread_attr_destroy(&attr);
+    }
+    if (r != 0)
+        end_clip(NULL);         // no thread: post it now, as before
+    TRACE("CIN_Play -> 0 (clip ends in %d ms)", r ? 0 : CIN_END_DELAY_MS);
     return 0;
 }
 
