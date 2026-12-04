@@ -176,9 +176,15 @@ class SparkleLiteTitle(PreTitle):
 
 
 class PianoTitle(PreTitle):
-    """The last on that list, which opens no window on another screen."""
+    """Another on that list, which opens no window on another screen."""
 
     APP = "com.godarderik.piano"
+
+
+class RednecksTitle(PreTitle):
+    """The last on that list."""
+
+    APP = "com.remixmonkey.rva1"
 
 
 class SparkleHdTitle(Launch):

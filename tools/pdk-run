@@ -229,6 +229,8 @@ fi
 # Sparkle and Sparkle Lite drew their story screen in a small oval. Piano
 # sets a video mode only when PDL_GetScreenMetrics says 480 or 400 high, the
 # Pre's or the Pixi's, and on the panel ran without ever opening a window.
+# Rednecks vs Aliens drew its menu to fill the panel but hit-tested touches
+# elsewhere, so its buttons did not answer.
 # Each checked on the BraX3 to fill the panel when given the Pre's screen.
 if [ -z "$PDK_DEVICES" ]; then
     case "${APPDIR%/}" in
@@ -238,7 +240,8 @@ if [ -z "$PDK_DEVICES" ]; then
     */de.draegerit.app.saberultimate | */com.simplefun.officebasketball | \
     */com.thomasschoeps.app.bubbbles | */com.thomasschoeps.app.hitthedots | \
     */com.thomasschoeps.app.superjump | */com.10tons.app.sparkle | \
-    */com.10tons.app.sparkle-lite | */com.godarderik.piano)
+    */com.10tons.app.sparkle-lite | */com.godarderik.piano | \
+    */com.remixmonkey.rva1)
         PDK_DEVICES=101 ;;
     esac
 fi
