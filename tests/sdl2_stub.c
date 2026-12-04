@@ -97,3 +97,11 @@ uint32_t SDL_GetMouseState(int *x, int *y)
     if (y) *y = stub_mouse_y;
     return stub_mouse_buttons;
 }
+
+// sdl12-compat's event filter: the one set, and a way to run it on stub_event
+// as sdl12-compat does when an event is queued.
+typedef int (*stub_filter_fn)(const void *);
+static stub_filter_fn stub_filter;
+void SDL_SetEventFilter(stub_filter_fn f) { stub_filter = f; }
+int stub_filter_set(void) { return stub_filter != NULL; }
+int stub_run_filter(void) { return stub_filter ? stub_filter(stub_event) : -1; }

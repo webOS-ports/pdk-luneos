@@ -250,6 +250,55 @@ static void fitting_mode_failure_returned(void)
     CHECK(stub_mode_calls == 1);
 }
 
+// A title's event filter gets touches fixed like SDL_PollEvent's, and the
+// event in the queue is left as sdl12-compat put it.
+typedef int (*filter_fn)(const void *);
+void SDL_SetEventFilter(filter_fn f);
+filter_fn SDL_GetEventFilter(void);
+int stub_filter_set(void);
+int stub_run_filter(void);
+static unsigned char filtered[12];
+static const void *filtered_at;
+static int filter_calls, filter_keep;
+static int title_filter(const void *ev)
+{
+    filtered_at = ev;
+    memcpy(filtered, ev, sizeof filtered);
+    filter_calls++;
+    return filter_keep;
+}
+
+static void filter_gets_fixed_touches(void)
+{
+    pdkshim_mode_w = 720;
+    pdkshim_mode_h = 1612;
+    pdkshim_mode_gl = 1;
+    stub_mouse_x = 429;
+    stub_mouse_y = 710;
+    SDL_SetEventFilter(title_filter);
+    CHECK(stub_filter_set());
+    CHECK(SDL_GetEventFilter() == title_filter);
+
+    queue_event(5, 255, 300, 470);                      // button down
+    filter_keep = 0;
+    CHECK(stub_run_filter() == 0);                      // the title's answer
+    CHECK(filter_calls == 1);
+    CHECK(filtered[0] == 5 && filtered[1] == 0);        // finger 0
+    CHECK((filtered[4] | filtered[5] << 8) == 429 && (filtered[6] | filtered[7] << 8) == 823);
+    CHECK(stub_event[1] == 255);                        // the queued event untouched
+    CHECK((stub_event[4] | stub_event[5] << 8) == 300);
+
+    queue_event(2, 3, 0, 0);                            // key down: passed as it is
+    filter_keep = 1;
+    CHECK(stub_run_filter() == 1);
+    CHECK(filter_calls == 2 && filtered[0] == 2 && filtered[1] == 3);
+    CHECK(filtered_at == stub_event);                   // the whole event, not a copy
+
+    SDL_SetEventFilter(NULL);
+    CHECK(!stub_filter_set());
+    CHECK(SDL_GetEventFilter() == NULL);
+}
+
 static int run(const char *name, void (*test)(void))
 {
     fflush(stdout);
@@ -291,6 +340,7 @@ int main(void)
     failed += run("a fitting mode SDL refuses is not retried", fitting_mode_failure_returned);
     failed += run("a native request gets its device's screen", native_request_gets_its_device_screen);
     failed += run("a native request gets the panel otherwise", native_request_gets_the_panel);
+    failed += run("a title's event filter gets touches fixed", filter_gets_fixed_touches);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

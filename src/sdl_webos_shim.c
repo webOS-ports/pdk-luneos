@@ -579,6 +579,51 @@ int SDL_WaitEvent(void *event)
     }
 }
 
+// An event filter sees each event as it is queued, before SDL_PollEvent can fix
+// it, and a title may take its touches there and drop them from the queue:
+// Radiant Defense and Robotek HD do, and their menus took no tap. The title's
+// filter is given each mouse event fixed as SDL_PollEvent fixes it, on a copy,
+// as the event in the queue is not the filter's to change. An event the filter
+// keeps is fixed again when polled, to the same result.
+typedef int (*eventfilter_fn)(const void *);
+static eventfilter_fn s_title_filter;
+
+static int shim_event_filter(const void *event)
+{
+    eventfilter_fn f = __atomic_load_n(&s_title_filter, __ATOMIC_ACQUIRE);
+    if (!f) return 1;
+    const unsigned char *b = event;
+    if (b && (b[0] == SDL12_MOUSEMOTION || b[0] == SDL12_MOUSEBUTTONDOWN ||
+              b[0] == SDL12_MOUSEBUTTONUP)) {
+        // the SDL 1.2 event union, at least as large as any of its members (20
+        // bytes on 32-bit ARM); a mouse event takes its first 12
+        _Alignas(8) unsigned char copy[32];
+        memcpy(copy, b, 12);
+        memset(copy + 12, 0, sizeof copy - 12);
+        fix_event_coords(copy);
+        trace_event(copy, "EventFilter");
+        return f(copy);
+    }
+    return f(event);
+}
+
+void SDL_SetEventFilter(eventfilter_fn filter)
+{
+    static void (*real)(eventfilter_fn);
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_SetEventFilter");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    if (!real) return;
+    __atomic_store_n(&s_title_filter, filter, __ATOMIC_RELEASE);
+    real(filter ? shim_event_filter : NULL);
+}
+
+eventfilter_fn SDL_GetEventFilter(void)
+{
+    return __atomic_load_n(&s_title_filter, __ATOMIC_ACQUIRE);
+}
+
 // -------------------------------------------------------------- SDL_WebOsHook*
 //
 // libpdl calls these to push window properties into the compositor. On LuneOS the
