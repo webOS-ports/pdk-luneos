@@ -23,13 +23,14 @@ extern int stub_attr_calls;
 extern char stub_render_driver[32];
 extern uint32_t stub_mode_flags;
 extern int stub_mode_calls;
+extern int stub_mode_w, stub_mode_h, stub_mode_fail;
 void stub_reset(void);
 extern unsigned char stub_event[64];
 extern int stub_event_pending;
 int SDL_PollEvent(void *event);
 extern int stub_mouse_x, stub_mouse_y;
 extern unsigned stub_mouse_buttons;
-extern int pdkshim_mode_w, pdkshim_mode_h;
+extern int pdkshim_mode_w, pdkshim_mode_h, pdkshim_mode_gl;
 unsigned char SDL_GetMultiMouseState(int index, int *x, int *y);
 unsigned char SDL_GetMouseState(int *x, int *y);
 
@@ -45,6 +46,7 @@ int pdk_gl_map_point(int wx, int wy, int *fx, int *fy)
 int SDL_WaitEvent(void *event);
 
 #define SDL_OPENGL 0x00000002u
+#define SDL_FULLSCREEN 0x80000000u
 #define PROFILE_MASK 21
 #define MAJOR 17
 #define MINOR 18
@@ -148,6 +150,7 @@ static void multi_mouse_is_mapped(void)
 {
     pdkshim_mode_w = 720;
     pdkshim_mode_h = 1612;
+    pdkshim_mode_gl = 1;
     stub_mouse_x = 429;
     stub_mouse_y = 710;
     stub_mouse_buttons = 1;
@@ -159,6 +162,65 @@ static void multi_mouse_is_mapped(void)
     x = y = -1;
     CHECK(SDL_GetMultiMouseState(1, &x, &y) == 0 && x == 0 && y == 0);  // one pointer
     CHECK(SDL_GetMultiMouseState(0, NULL, NULL) == 1);
+}
+
+// A software title's surface is scaled to the window by sdl12-compat, which
+// gives the pointer in the surface's pixels: the shim leaves it as it is.
+static void software_pointer_left_to_sdl12compat(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    CHECK(SDL_SetVideoMode(800, 600, 16, 0) != NULL);
+    CHECK(pdkshim_mode_gl == 0);
+    stub_mouse_x = 120;
+    stub_mouse_y = 75;
+    stub_mouse_buttons = 1;
+    int x = -1, y = -1;
+    CHECK(SDL_GetMouseState(&x, &y) == 1 && x == 120 && y == 75);
+    x = y = -1;
+    CHECK(SDL_GetMultiMouseState(0, &x, &y) == 1 && x == 120 && y == 75);
+    unsigned char ev[64];
+    queue_event(5, 255, 120, 75);                       // button down
+    CHECK(SDL_PollEvent(ev) == 1);
+    CHECK((ev[4] | ev[5] << 8) == 120 && (ev[6] | ev[7] << 8) == 75);
+}
+
+// A software mode wider than the panel is scaled down whole, not clamped.
+static void oversized_software_mode_scaled(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    CHECK(SDL_SetVideoMode(800, 600, 16, 0) != NULL);
+    CHECK(stub_mode_calls == 1);
+    CHECK(stub_mode_w == 800 && stub_mode_h == 600);
+    CHECK(stub_mode_flags & SDL_FULLSCREEN);
+    CHECK(pdkshim_mode_w == 800 && pdkshim_mode_h == 600);
+}
+
+// ...and clamped to the panel only if SDL refuses that.
+static void oversized_software_mode_clamped_on_failure(void)
+{
+    stub_reset();
+    stub_mode_fail = 1;
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    CHECK(SDL_SetVideoMode(1920, 2000, 16, 0) != NULL);
+    CHECK(stub_mode_calls == 2);
+    CHECK(stub_mode_w == 720 && stub_mode_h == 1612);
+    CHECK(pdkshim_mode_w == 720 && pdkshim_mode_h == 1612);
+}
+
+// A mode that fits is not retried when SDL fails it.
+static void fitting_mode_failure_returned(void)
+{
+    stub_reset();
+    stub_mode_fail = 1;
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    CHECK(SDL_SetVideoMode(320, 480, 16, 0) == NULL);
+    CHECK(stub_mode_calls == 1);
 }
 
 static int run(const char *name, void (*test)(void))
@@ -194,6 +256,12 @@ int main(void)
                   gl_title_gets_its_profile_but_no_renderer);
     failed += run("a touch is finger 0", touch_is_finger_zero);
     failed += run("multi-touch point 0 is mapped like the mouse", multi_mouse_is_mapped);
+    failed += run("a software title's pointer is left to sdl12-compat",
+                  software_pointer_left_to_sdl12compat);
+    failed += run("an oversized software mode is scaled down whole", oversized_software_mode_scaled);
+    failed += run("an oversized software mode is clamped if SDL refuses it",
+                  oversized_software_mode_clamped_on_failure);
+    failed += run("a fitting mode SDL refuses is not retried", fitting_mode_failure_returned);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

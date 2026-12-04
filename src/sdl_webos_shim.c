@@ -58,8 +58,12 @@ static int   s_pause_ui       = 0;
 
 // The mode the game last asked for. Mouse coordinates arrive from sdl12-compat in
 // window pixels and have to be mapped back into this space; see scale_mouse().
+// Only a GL title's: sdl12-compat scales a software surface itself, and maps
+// the pointer into it.
+extern int pdkshim_mode_w, pdkshim_mode_h, pdkshim_mode_gl;  // the tests read them
 int pdkshim_mode_w;
 int pdkshim_mode_h;
+int pdkshim_mode_gl;
 
 static void (*s_resize_cb)(int, int);
 static void (*s_activate_cb)(int);
@@ -259,6 +263,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         memcpy(&gl_begin, &sym, sizeof(gl_begin));
     }
     int asked_w, asked_h;
+    int clamp_w = 0, clamp_h = 0;  // the panel, should an oversized mode fail
 
     {
         int sw = 0, sh = 0;
@@ -275,8 +280,11 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 
         // Some titles then ask for a mode larger than the panel (Make a Scene asks
         // for 1920x1080 on a 1024x768 screen). Palm's SDL clamped to the device;
-        // SDL2 fails the request and returns NULL, and callers that do not check
-        // dereference it and die. Clamp so they get a usable surface instead.
+        // SDL2 fails such a window and returns NULL, and callers that do not check
+        // dereference it and die. A software surface gets fullscreen instead, so
+        // sdl12-compat scales the whole of it down to the panel; a 720x1612
+        // surface clamped from 800x600 held the title's layout with its right
+        // edge cut off (Anagramarama HD). The clamp stays for when that fails.
         if (gl_begin) {
             const int rw = w, rh = h;
             present_palm_frame(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h);
@@ -298,9 +306,10 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
             w = sw;
             h = sh;
         } else if (!getenv("PDK_NO_CLAMP") && sw > 0 && sh > 0 && (w > sw || h > sh)) {
-            TRACE("SetVideoMode: clamping oversized %dx%d -> %dx%d", w, h, sw, sh);
-            w = sw;
-            h = sh;
+            TRACE("SetVideoMode: oversized %dx%d, scaled down to %dx%d (fullscreen)", w, h, sw, sh);
+            flags |= SDL_FULLSCREEN;
+            clamp_w = sw;
+            clamp_h = sh;
         }
 
         // And the opposite case: a title that hardcodes a Palm-era mode (Monopoly
@@ -336,10 +345,10 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
             setenv("PDK_GL_MODE_HEIGHT", buf, 1);
         }
 
-        // Also kept in-process for scale_mouse(), which needs it for every title
-        // rather than only the GL ones.
+        // Also kept in-process for scale_mouse().
         pdkshim_mode_w = w;
         pdkshim_mode_h = h;
+        pdkshim_mode_gl = (flags & SDL_OPENGL) != 0;
     }
     if (bpp <= 0)
         bpp = 32;
@@ -361,6 +370,14 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 
     TRACE("SetVideoMode(%d,%d,%d,0x%x)", w, h, bpp, flags);
     SDL_Surface *s = real(w, h, bpp, flags);
+    if (!s && clamp_w > 0) {
+        TRACE("SetVideoMode(%d,%d) failed, clamping to %dx%d", w, h, clamp_w, clamp_h);
+        w = clamp_w;
+        h = clamp_h;
+        pdkshim_mode_w = w;
+        pdkshim_mode_h = h;
+        s = real(w, h, bpp, flags);
+    }
     if (gl_begin && s) {
         if (gl_begin(asked_w, asked_h)) {
             // what the title asked for, which is what it draws into; a GL surface
@@ -804,16 +821,17 @@ static int sdl2_mouse_state(int *wx, int *wy)
     return (int)fn(wx, wy);
 }
 
-// The mode the game asked for, recorded by SDL_SetVideoMode (see below).
-extern int pdkshim_mode_w;
-extern int pdkshim_mode_h;
-
 
 static int scale_mouse(int *x, int *y)
 {
     int sw = 0, sh = 0;
     if (getenv("PDK_NO_INPUT_SCALE")) return 0;
     if (pdkshim_mode_w <= 0 || pdkshim_mode_h <= 0) return 0;
+    // A software surface: sdl12-compat scales it to the window, keeping its
+    // aspect, and hands the pointer over in the surface's own pixels already.
+    // Stretching that over the window again put an 800x600 title's taps rows
+    // away from the finger (Anagramarama HD).
+    if (!pdkshim_mode_gl) return 0;
 
     // A GL title drawing into its own framebuffer: map through the rectangle the
     // GLES shim draws that frame into, so a touch lands where the picture is.

@@ -12,6 +12,8 @@ int stub_attr_calls;
 char stub_render_driver[32];    // SDL_RENDER_DRIVER when SDL_SetVideoMode ran
 uint32_t stub_mode_flags;
 int stub_mode_calls;
+int stub_mode_w, stub_mode_h;   // the size of the last mode asked for
+int stub_mode_fail;             // how many mode-sets to fail before succeeding
 
 // the shim calls this through a pointer of its own type, which clang's
 // -fsanitize=function checks, so the type is the same (and stays incomplete)
@@ -26,6 +28,8 @@ void stub_reset(void)
     stub_render_driver[0] = 0;
     stub_mode_flags = 0;
     stub_mode_calls = 0;
+    stub_mode_w = stub_mode_h = 0;
+    stub_mode_fail = 0;
 }
 
 // SDL2's, reached through the shim's dlopen handle; also SDL 1.2's, which the
@@ -46,12 +50,18 @@ int SDL_GL_GetAttribute(int attr, int *value)
 
 struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 {
-    (void)w; (void)h; (void)bpp;
+    (void)bpp;
     const char *d = getenv("SDL_RENDER_DRIVER");
     strncpy(stub_render_driver, d ? d : "", sizeof stub_render_driver - 1);
     stub_render_driver[sizeof stub_render_driver - 1] = 0;
     stub_mode_flags = flags;
     stub_mode_calls++;
+    stub_mode_w = w;
+    stub_mode_h = h;
+    if (stub_mode_fail > 0) {
+        stub_mode_fail--;
+        return NULL;
+    }
     return (struct SDL_Surface *)surface;
 }
 
