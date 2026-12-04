@@ -211,6 +211,14 @@ export PDK_APP_DIR="$APPDIR"
 # titles, 701 on the TouchPad ones. The SDL shim gives a title the screen of
 # the one device it was made for, whatever mode it asks for (Driver HD asks
 # for 1024x768 and draws only a 320x480 layout). Most titles have no such file.
+# A title whose file lists more screens than it draws for is named here:
+# Audioscape lists every device, TouchPad included, and draws a 320x480
+# layout; given the panel it drew that into one corner.
+if [ -z "$PDK_DEVICES" ]; then
+    case "${APPDIR%/}" in
+    */com.thing10.audioscape) PDK_DEVICES=101 ;;
+    esac
+fi
 if [ -z "$PDK_DEVICES" ] && [ -f "$APPDIR/metadata.json" ]; then
     PDK_DEVICES=$(tr -d ' \n' < "$APPDIR/metadata.json" | sed -n 's/.*"devices":\[\([0-9,]*\)\].*/\1/p')
 fi

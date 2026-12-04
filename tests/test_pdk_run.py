@@ -97,9 +97,11 @@ class Launch(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def launch(self, shell, *args):
+    def launch(self, shell, *args, devices=None):
         env = dict(os.environ, PDK_PREFIX=self.tmp)
         env.pop("PDK_DEVICES", None)
+        if devices is not None:
+            env["PDK_DEVICES"] = devices
         r = subprocess.run(shell + [PDK_RUN, self.app, "game", *args], env=env,
                            capture_output=True, text=True, timeout=30, check=True)
         return r.stdout.splitlines()
@@ -147,11 +149,34 @@ class SchoepsTitle(PreTitle):
     APP = "com.thomasschoeps.app.superjump"
 
 
+class OverstatedTitle(Launch):
+    """A title whose metadata.json lists more screens than it draws for."""
+
+    APP = "com.thing10.audioscape"
+
+    def test_named_title_is_a_pre_title(self):
+        self.assertEqual(set(self.devices().values()), {"devices=101"})
+
+    def test_environment_wins(self):
+        self.assertEqual({sh[0]: self.launch(sh, devices="701")[-1] for sh in SHELLS},
+                         {sh[0]: "devices=701" for sh in SHELLS})
+
+    def test_over_its_metadata(self):
+        with open(os.path.join(self.app, "metadata.json"), "w") as f:
+            f.write('{"version":1,"devices":[101,103,201,401,601,701]}')
+        self.assertEqual(set(self.devices().values()), {"devices=101"})
+
+
 class UnlistedTitle(Launch):
     APP = "com.shortwaystudios.hypnotoad2"
 
     def test_unlisted_title_gets_no_device(self):
         self.assertEqual(set(self.devices().values()), {"devices="})
+
+    def test_metadata_read(self):
+        with open(os.path.join(self.app, "metadata.json"), "w") as f:
+            f.write('{"version":1,"devices":[101,103,201,401,601,701]}')
+        self.assertEqual(set(self.devices().values()), {"devices=101,103,201,401,601,701"})
 
 
 if __name__ == "__main__":
