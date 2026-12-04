@@ -27,4 +27,14 @@ size_t texdecode_size(uint32_t format, int w, int h);
 int texdecode_rgba(uint32_t format, int w, int h, const void *src, size_t srclen,
                    uint8_t *out);
 
+// The extension names under which the Palm GPUs offered these formats, which
+// titles look for before they choose how to load their art.
+#define TEX_EXT_PVRTC "GL_IMG_texture_compression_pvrtc"
+#define TEX_EXT_ATC   "GL_AMD_compressed_ATC_texture"
+
+// have, a GL_EXTENSIONS string, with TEX_EXT_PVRTC and TEX_EXT_ATC added where
+// it lacks them, in a buffer from malloc(). NULL when it has both (or have is
+// NULL, or there is no memory): then have itself is the answer.
+char *texdecode_extensions(const char *have);
+
 #endif

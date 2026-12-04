@@ -407,6 +407,35 @@ void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat,
         real(target, level, internalformat, width, height, border, imageSize, data);
 }
 
+// Titles choose how to load their art from GL_EXTENSIONS. Asphalt 5 looks for
+// GL_IMG_texture_compression_pvrtc; without it, it creates every track, car and
+// sky texture with no data (all 176 of a race), and the race is drawn black.
+// The formats are decoded above, so name them as the Palm GPUs did. A string
+// that changes (a new context) gets a new copy; earlier copies stay valid, as
+// GL promises for what glGetString returns.
+const unsigned char *glGetString(GLenum name)
+{
+    static const unsigned char *(*real)(GLenum);
+    static const unsigned char *seen;
+    static char *ours;
+    if (!real) {
+        void *s = dlsym(RTLD_NEXT, "glGetString");
+        memcpy(&real, &s, sizeof(real));
+    }
+    const unsigned char *r = real ? real(name) : NULL;
+    if (name != 0x1F03 /* GL_EXTENSIONS */ || !r)
+        return r;
+    if (r != seen) {
+        char *s = texdecode_extensions((const char *)r);
+        ours = s;                           // NULL: Mesa's string has them already
+        seen = r;
+        if (s && verbose())
+            fprintf(stderr, "[gles-shim] GL_EXTENSIONS: adding %s and %s\n",
+                    TEX_EXT_PVRTC, TEX_EXT_ATC);
+    }
+    return ours ? (const unsigned char *)ours : r;
+}
+
 // --- the title's own framebuffer ------------------------------------------
 //
 // A Palm title draws for the screen it asked for (320x480, 1024x768, ...) in

@@ -25,6 +25,7 @@
 
 #include "texdecode.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define MAX_DIM 4096
@@ -266,4 +267,47 @@ int texdecode_rgba(uint32_t format, int w, int h, const void *src, size_t srclen
     default:
         return -1;
     }
+}
+
+// --- the extension string ---------------------------------------------------
+
+static int has_word(const char *list, const char *word)
+{
+    const size_t n = strlen(word);
+    for (const char *p = list; (p = strstr(p, word)) != NULL; p += n)
+        if ((p == list || p[-1] == ' ') && (p[n] == ' ' || p[n] == '\0'))
+            return 1;
+    return 0;
+}
+
+char *texdecode_extensions(const char *have)
+{
+    static const char *const ours[] = { TEX_EXT_PVRTC, TEX_EXT_ATC };
+    enum { N_OURS = sizeof ours / sizeof ours[0] };
+    if (!have)
+        return NULL;
+    int missing[N_OURS];
+    size_t len = strlen(have), extra = 0;
+    for (size_t i = 0; i < N_OURS; i++) {
+        missing[i] = !has_word(have, ours[i]);
+        if (missing[i])
+            extra += 1 + strlen(ours[i]);   // a space and the name
+    }
+    if (extra == 0)
+        return NULL;
+    char *out = malloc(len + extra + 1);
+    if (!out)
+        return NULL;
+    memcpy(out, have, len);
+    for (size_t i = 0; i < N_OURS; i++) {
+        if (!missing[i])
+            continue;
+        if (len && out[len - 1] != ' ')
+            out[len++] = ' ';
+        size_t n = strlen(ours[i]);
+        memcpy(out + len, ours[i], n);
+        len += n;
+    }
+    out[len] = '\0';
+    return out;
 }

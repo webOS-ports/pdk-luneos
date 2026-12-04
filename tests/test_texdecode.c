@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../src/texdecode.h"
@@ -241,6 +242,27 @@ static void test_pvrtc_small(void)
     CHECK(px(img, 4, 3, 1, 255, 255, 255, 255) && img[4 * 2 * 4] == 0xAB);
 }
 
+static void test_extensions(void)
+{
+    char *s = texdecode_extensions("GL_OES_draw_texture GL_OES_matrix_get");
+    CHECK(s && strcmp(s, "GL_OES_draw_texture GL_OES_matrix_get " TEX_EXT_PVRTC " " TEX_EXT_ATC) == 0);
+    free(s);
+    // only the missing one is added, and a name that merely contains it does not count
+    s = texdecode_extensions(TEX_EXT_PVRTC " GL_X_" TEX_EXT_ATC "_2");
+    CHECK(s && strcmp(s, TEX_EXT_PVRTC " GL_X_" TEX_EXT_ATC "_2 " TEX_EXT_ATC) == 0);
+    free(s);
+    // a trailing space is not doubled
+    s = texdecode_extensions("GL_A " TEX_EXT_ATC " ");
+    CHECK(s && strcmp(s, "GL_A " TEX_EXT_ATC " " TEX_EXT_PVRTC) == 0);
+    free(s);
+    s = texdecode_extensions("");
+    CHECK(s && strcmp(s, TEX_EXT_PVRTC " " TEX_EXT_ATC) == 0);
+    free(s);
+    // both there already: nothing to change
+    CHECK(texdecode_extensions(TEX_EXT_ATC " GL_B " TEX_EXT_PVRTC) == NULL);
+    CHECK(texdecode_extensions(NULL) == NULL);
+}
+
 static void test_refusals(void)
 {
     uint8_t blk[16] = { 0 }, img[64];
@@ -271,6 +293,7 @@ int main(void)
     test_pvrtc_layout();
     test_pvrtc_small();
     test_refusals();
+    test_extensions();
     printf("%s (%d failed)\n", failures ? "FAIL" : "ok", failures);
     return failures ? 1 : 0;
 }
