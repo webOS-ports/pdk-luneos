@@ -482,6 +482,17 @@ const unsigned char *glGetString(GLenum name)
 #define GL_COLOR_BUFFER_BIT         0x4000
 #define GL_COLOR_CLEAR_VALUE        0x0C22
 #define GL_COLOR_WRITEMASK          0x0C23
+#define GL_COMBINE                  0x8570
+#define GL_COMBINE_RGB              0x8571
+#define GL_COMBINE_ALPHA            0x8572
+#define GL_SRC0_RGB                 0x8580
+#define GL_SRC0_ALPHA               0x8588
+#define GL_OPERAND0_RGB             0x8590
+#define GL_OPERAND0_ALPHA           0x8598
+#define GL_CONSTANT                 0x8576
+#define GL_TEXTURE_ENV_COLOR        0x2201
+#define GL_SRC_COLOR                0x0300
+#define GL_SRC_ALPHA                0x0302
 #define GL_EXTENSIONS               0x1F03
 
 extern void *eglGetCurrentContext(void);
@@ -526,6 +537,9 @@ static struct {
     void (*tex_envi)(GLenum, GLenum, GLint);
     void (*get_tex_enviv)(GLenum, GLenum, GLint *);
     const unsigned char *(*get_string)(GLenum);
+    void (*getfv)(GLenum, float *);                         // optional
+    void (*tex_envfv)(GLenum, GLenum, const float *);       // optional
+    void (*get_tex_envfv)(GLenum, GLenum, float *);         // optional
 } gl;
 
 static GLuint off_fb, off_tex, off_depth;
@@ -566,6 +580,9 @@ static int load_gl(void)
     NEXT(gl.tex_envi, "glTexEnvi");
     NEXT(gl.get_tex_enviv, "glGetTexEnviv");
     NEXT(gl.get_string, "glGetString");
+    NEXT(gl.getfv, "glGetFloatv");
+    NEXT(gl.tex_envfv, "glTexEnvfv");
+    NEXT(gl.get_tex_envfv, "glGetTexEnvfv");
     return gl.bind_fb && gl.gen_fb && gl.del_fb && gl.gen_rb && gl.del_rb && gl.bind_rb &&
            gl.rb_storage && gl.fb_rb && gl.fb_tex && gl.status && gl.draw_tex && gl.getiv &&
            gl.viewport && gl.clear && gl.clear_color && gl.color_mask && gl.enable &&
@@ -828,25 +845,28 @@ void pdk_gl_present(void)
         if (was[i]) gl.disable(caps[i]);
     }
     GLint vp[4], active = GL_TEXTURE0, units = 1, mask[4];
-    float cc[4];
+    float cc[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     gl.getiv(GL_VIEWPORT, vp);
     gl.getiv(GL_ACTIVE_TEXTURE, &active);
     gl.getiv(GL_MAX_TEXTURE_UNITS, &units);
     gl.getiv(GL_COLOR_WRITEMASK, mask);
-    {
-        void (*getfv)(GLenum, float *) = NULL;
-        NEXT(getfv, "glGetFloatv");
-        if (getfv) getfv(GL_COLOR_CLEAR_VALUE, cc); else cc[0] = cc[1] = cc[2] = cc[3] = 0.0f;
-    }
+    if (gl.getfv) gl.getfv(GL_COLOR_CLEAR_VALUE, cc);
     if (units > 8) units = 8;
     unsigned char tex_on[8];
     GLint tex0 = 0, env0 = GL_REPLACE;
+    static const GLenum combine[6] = { GL_COMBINE_RGB, GL_COMBINE_ALPHA, GL_SRC0_RGB,
+                                       GL_SRC0_ALPHA, GL_OPERAND0_RGB, GL_OPERAND0_ALPHA };
+    GLint combine0[6];
+    float env_colour0[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     for (GLint u = 0; u < units; u++) {
         gl.active_tex(GL_TEXTURE0 + (GLenum)u);
         tex_on[u] = gl.is_enabled(GL_TEXTURE_2D);
         if (u == 0) {
             gl.getiv(GL_TEXTURE_BINDING_2D, &tex0);
             gl.get_tex_enviv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, &env0);
+            for (int i = 0; i < 6; i++)
+                gl.get_tex_enviv(GL_TEXTURE_ENV, combine[i], &combine0[i]);
+            if (gl.get_tex_envfv) gl.get_tex_envfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, env_colour0);
             if (!tex_on[u]) gl.enable(GL_TEXTURE_2D);
         } else if (tex_on[u]) {
             gl.disable(GL_TEXTURE_2D);
@@ -876,10 +896,25 @@ void pdk_gl_present(void)
     gl.color_mask(1, 1, 1, 1);
     gl.clear_color(0.0f, 0.0f, 0.0f, 1.0f);
     gl.clear(GL_COLOR_BUFFER_BIT);
-    // keep the card opaque: the compositor would show a title's alpha through it
-    gl.color_mask(1, 1, 1, 0);
+    // The card must come out opaque: the compositor shows a title's alpha
+    // through it. Masking alpha writes off is not enough. The window is XRGB,
+    // and llvmpipe stores each drawn fragment's alpha in the X byte whatever the
+    // mask says, which the compositor then reads as alpha: Quell and Slice It
+    // HD leave alpha 0 in their frames and came out as a black card, every
+    // pixel of the picture right underneath. So the frame gives the colour and
+    // the texture environment's constant gives the alpha (not the primary
+    // colour: Mesa's glDrawTexiOES can read a current colour glColor4f has
+    // not yet reached).
     gl.bind_tex(GL_TEXTURE_2D, off_tex);
-    gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_CONSTANT);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+    static const float opaque[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    if (gl.tex_envfv) gl.tex_envfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, opaque);
     if (off_rect.rotated)
         draw_turned(dw, dh);
     else
@@ -894,7 +929,10 @@ void pdk_gl_present(void)
     }
 
     gl.bind_fb(GL_FRAMEBUFFER_OES, off_fb);
+    for (int i = 0; i < 6; i++)
+        gl.tex_envi(GL_TEXTURE_ENV, combine[i], combine0[i]);
     gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, env0);
+    if (gl.tex_envfv) gl.tex_envfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, env_colour0);
     gl.bind_tex(GL_TEXTURE_2D, (GLuint)tex0);
     for (GLint u = 0; u < units; u++) {
         gl.active_tex(GL_TEXTURE0 + (GLenum)u);

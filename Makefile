@@ -148,6 +148,8 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_pmlog_lock
 	$(OUT)/test_vfpvec
 	$(OUT)/test_libpdl
+	@if [ -n "$(YOCTO_X86)" ]; then $(MAKE) --no-print-directory test-gles-present; \
+	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
 
@@ -232,7 +234,29 @@ $(OUT)/test_libpdl: tests/test_libpdl.c $(OUT)/pdltest/libpdl.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_libpdl.c $(OUT)/pdltest/libpdl.so -ldl \
 	    -Wl,-rpath,'$$ORIGIN/pdltest' -Wl,-rpath-link,$(OUT)/pmlogtest
 
+# The present step on a real GLES 1.1. Debian and Ubuntu build Mesa without
+# GLES 1, so this uses the Yocto x86-64 build's Mesa (llvmpipe) and runs through
+# that sysroot's loader.
+YOCTO_X86 ?=
+YOCTO_X86_LIBS = $(shell ls -d $(YOCTO_X86)/*/usr/lib $(YOCTO_X86)/*/lib 2>/dev/null | tr '\n' ':')
+
+$(OUT)/glestest/libglesshim.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h \
+                                src/present_geom.c src/present_geom.h | $(OUT)
+	mkdir -p $(OUT)/glestest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libglesshim.so -o $@ \
+	    src/gles_oes_shim.c src/texdecode.c src/present_geom.c \
+	    -L$(YOCTO_X86)/mesa/usr/lib -lEGL -ldl -Wl,--allow-shlib-undefined
+
+$(OUT)/test_gles_present: tests/test_gles_present.c $(OUT)/glestest/libglesshim.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -I$(YOCTO_X86)/mesa/usr/include -o $@ tests/test_gles_present.c \
+	    $(OUT)/glestest/libglesshim.so -L$(YOCTO_X86)/mesa/usr/lib -lGLESv1_CM -lEGL \
+	    -Wl,--allow-shlib-undefined
+
+test-gles-present: $(OUT)/test_gles_present
+	$(YOCTO_X86)/glibc/usr/lib/ld-linux-x86-64.so.2 \
+	    --library-path "$(OUT)/glestest:$(YOCTO_X86_LIBS)" $(OUT)/test_gles_present
+
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all sysroot install clean run egl test dist
+.PHONY: all sysroot install clean run egl test dist test-gles-present
