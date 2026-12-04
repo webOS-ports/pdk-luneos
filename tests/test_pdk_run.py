@@ -163,6 +163,12 @@ class TouchPadTitle(Launch):
         self.assertEqual(set(self.devices().values()), {"devices=101"})
 
 
+class FieldrunnersTitle(TouchPadTitle):
+    """Another on that list, the last one on its line."""
+
+    APP = "com.subatomicstudios.fieldrunners"
+
+
 class OverstatedTitle(Launch):
     """A title whose metadata.json lists more screens than it draws for."""
 
