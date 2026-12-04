@@ -238,6 +238,16 @@ if [ -z "$PDK_DEVICES" ]; then
         PDK_DEVICES=101 ;;
     esac
 fi
+# And one made for the TouchPad: Supersonic HD asks for the native screen,
+# lays out a landscape 1024x768 one in whatever it gets, and on the BraX3's
+# portrait panel drew its menu cut off at both sides. Given the TouchPad's
+# screen it fills the panel, turned, and plays.
+if [ -z "$PDK_DEVICES" ]; then
+    case "${APPDIR%/}" in
+    */com.kuuasema.supersonichd)
+        PDK_DEVICES=701 ;;
+    esac
+fi
 export PDK_DEVICES
 
 # Without that file, Rovio's titles name the screen they were made for in the

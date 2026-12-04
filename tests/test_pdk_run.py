@@ -149,6 +149,20 @@ class SchoepsTitle(PreTitle):
     APP = "com.thomasschoeps.app.superjump"
 
 
+class TouchPadTitle(Launch):
+    """A title on the list of TouchPad titles without a metadata.json."""
+
+    APP = "com.kuuasema.supersonichd"
+
+    def test_listed_title_is_a_touchpad_title(self):
+        self.assertEqual(set(self.devices().values()), {"devices=701"})
+
+    def test_metadata_wins(self):
+        with open(os.path.join(self.app, "metadata.json"), "w") as f:
+            f.write('{"version":1,"devices":[101]}')
+        self.assertEqual(set(self.devices().values()), {"devices=101"})
+
+
 class OverstatedTitle(Launch):
     """A title whose metadata.json lists more screens than it draws for."""
 
