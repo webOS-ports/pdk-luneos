@@ -9,6 +9,8 @@
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <ifaddrs.h>
+#include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,6 +106,28 @@ static void music_on_start_only(void)
     CHECK(pause_calls == 2);
 }
 
+// The stub's list has an interface with no address between two with one; a
+// title reads every entry's sa_family.
+extern int stub_ifaddrs_fail;
+
+static void every_interface_has_an_address(void)
+{
+    struct ifaddrs *list = NULL;
+    CHECK(getifaddrs(&list) == 0);
+    int n = 0, inet = 0;
+    for (const struct ifaddrs *i = list; i; i = i->ifa_next, n++) {
+        CHECK(i->ifa_addr != NULL);
+        if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET) inet++;
+    }
+    CHECK(n == 3 && inet == 2);
+    CHECK(list && list->ifa_next && list->ifa_next->ifa_addr &&
+          list->ifa_next->ifa_addr->sa_family == AF_UNSPEC);
+    freeifaddrs(list);
+    stub_ifaddrs_fail = 1;
+    list = (struct ifaddrs *)&list;
+    CHECK(getifaddrs(&list) == -1 && list == NULL);  // a failure passes through
+}
+
 static int run(const char *name, void (*fn)(void))
 {
     fflush(stdout);
@@ -143,6 +167,7 @@ int main(int argc, char **argv)
     bad += run("buffer sizes", buffer_exact_and_short);
     bad += run("no application directory", no_app_dir);
     bad += run("music start tells the system once", music_on_start_only);
+    bad += run("an interface without an address gets one", every_interface_has_an_address);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
 }

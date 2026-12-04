@@ -26,6 +26,10 @@
 #include <limits.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/socket.h>
+#include <ifaddrs.h>
+#include <dlfcn.h>
+#include <errno.h>
 
 #include "present_geom.h"
 
@@ -796,4 +800,32 @@ int PDLNet_Get_Info(const char *interfaceName, int *info)
     if (!*interfaceName)  return PDLNET_ERR_EMPTY_NAME;
     if (info) { info[0] = 0; info[1] = 0; info[2] = 0; }   // no interface info here
     return PDL_NOERROR;
+}
+
+// ----------------------------------------------------------- getifaddrs
+// Titles walk the interface list reading each ifa_addr->sa_family without
+// checking ifa_addr, which glibc leaves NULL for an interface with no
+// address of any kind. A phone has plenty of those (the BraX3's modem
+// interfaces ccmni0-20, dummy0, the tunnels), and Radiant Defense and Robotek
+// HD dereferenced the first one at start. Such an entry gets an address of
+// family AF_UNSPEC here, which a title looking for AF_INET passes over.
+// libpdl comes before libc in their link order, so this is the one they call.
+// glibc's freeifaddrs() frees the list as one block, never ifa_addr alone.
+int getifaddrs(struct ifaddrs **ifap)
+{
+    static int (*real)(struct ifaddrs **);
+    int (*fn)(struct ifaddrs **) = __atomic_load_n(&real, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        void *sym = dlsym(RTLD_NEXT, "getifaddrs");
+        memcpy(&fn, &sym, sizeof(fn));
+        if (!fn) { errno = ENOSYS; return -1; }
+        __atomic_store_n(&real, fn, __ATOMIC_RELEASE);
+    }
+    const int r = fn(ifap);
+    if (r == 0 && ifap) {
+        static struct sockaddr none;  // all zero: sa_family AF_UNSPEC
+        for (struct ifaddrs *i = *ifap; i; i = i->ifa_next)
+            if (!i->ifa_addr) i->ifa_addr = &none;
+    }
+    return r;
 }

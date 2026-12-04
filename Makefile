@@ -231,8 +231,13 @@ $(OUT)/pdltest/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src
 	    src/libpdl.c src/present_geom.c src/pmlog_lock.c $(OUT)/pmlogtest/libPmLogLib.so -ldl \
 	    -Wl,-rpath,'$$ORIGIN/../pmlogtest'
 
-$(OUT)/test_libpdl: tests/test_libpdl.c $(OUT)/pdltest/libpdl.so
-	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_libpdl.c $(OUT)/pdltest/libpdl.so -ldl \
+$(OUT)/pdltest/libifaddrsstub.so: tests/ifaddrs_stub.c
+	mkdir -p $(OUT)/pdltest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -o $@ tests/ifaddrs_stub.c
+
+$(OUT)/test_libpdl: tests/test_libpdl.c $(OUT)/pdltest/libpdl.so $(OUT)/pdltest/libifaddrsstub.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_libpdl.c $(OUT)/pdltest/libpdl.so \
+	    $(OUT)/pdltest/libifaddrsstub.so -ldl \
 	    -Wl,-rpath,'$$ORIGIN/pdltest' -Wl,-rpath-link,$(OUT)/pmlogtest
 
 # The present step on a real GLES 1.1. Debian and Ubuntu build Mesa without
