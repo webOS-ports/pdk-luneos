@@ -385,7 +385,13 @@ case "$NATIVE_OK" in
         VFPVEC=
         [ -f "$SYSROOT/usr/lib/libvfpvec.so" ] && [ "$PDK_VFPVEC" != 0 ] && \
             VFPVEC="$SYSROOT/usr/lib/libvfpvec.so"
-        PRELOAD="$VFPVEC${VFPVEC:+${PDK_PRELOAD:+:}}$PDK_PRELOAD"
+        # A GLES 2 title gets its frame scaled to the card by libgles2frame, as
+        # a GLES 1 title gets it from libGLES_CM; its wrappers must come before
+        # libGLESv2's, so it is preloaded (inert until the SDL shim starts it).
+        GLES2FRAME=
+        [ -f "$SYSROOT/usr/lib/libgles2frame.so" ] && GLES2FRAME="$SYSROOT/usr/lib/libgles2frame.so"
+        PRELOAD="$VFPVEC${VFPVEC:+${GLES2FRAME:+:}}$GLES2FRAME"
+        PRELOAD="$PRELOAD${PRELOAD:+${PDK_PRELOAD:+:}}$PDK_PRELOAD"
         [ -n "$PRELOAD" ] && export LD_PRELOAD="$PRELOAD"
         # Exec the game itself where its own interpreter, /lib/ld-linux.so.3,
         # is this loader. Run as "loader ./game", /proc/self/exe is the loader,

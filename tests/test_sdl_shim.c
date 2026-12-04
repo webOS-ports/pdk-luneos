@@ -7,6 +7,7 @@
 //
 //   make test
 
+#include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +48,29 @@ int pdk_gl_map_point(int wx, int wy, int *fx, int *fy)
     return 1;
 }
 int SDL_WaitEvent(void *event);
+
+// Stands in for libgles2frame, the frame of a GLES 2 title (found with dlsym
+// too): it takes the title when gl2_take says so, and maps a touch to twice
+// the window point, unlike GLES 1's above.
+static int gl2_take = 1, gl2_w, gl2_h, gl2_presents;
+int pdk_gl2_begin(int w, int h);
+int pdk_gl2_begin(int w, int h)
+{
+    gl2_w = w;
+    gl2_h = h;
+    return gl2_take;
+}
+void pdk_gl2_present(void);
+void pdk_gl2_present(void) { gl2_presents++; }
+int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy);
+int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy)
+{
+    *fx = wx * 2;
+    *fy = wy * 2;
+    return 1;
+}
+void SDL_GL_SwapBuffers(void);
+typedef struct { uint32_t flags; void *format; int w, h; } surface_head;  // the shim's SDL_Surface
 
 #define SDL_OPENGL 0x00000002u
 #define SDL_FULLSCREEN 0x80000000u
@@ -268,6 +292,74 @@ static void video_info_passed_through(void)
     unsetenv("PDK_GL_NO_OFFSCREEN");
 }
 
+// A GLES 2 title, with no GLES 1 shim to draw its frame, gets one from
+// libgles2frame: the size it asked for, a window the display's size, the frame
+// presented at each swap and touches mapped through it.
+static void gles2_title_gets_its_frame(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    unsetenv("PDK_DEVICES");
+    unsetenv("PDK_ART_SCREEN");
+    SDL_GL_SwapBuffers();                              // a swap before the mode-set
+    CHECK(gl2_presents == 0);
+    const surface_head *s = (const surface_head *)SDL_SetVideoMode(1024, 768, 16, SDL_OPENGL);
+    CHECK(s != NULL);
+    CHECK(gl2_w == 1024 && gl2_h == 768);
+    CHECK(s && s->w == 1024 && s->h == 768);           // what it draws into
+    CHECK(stub_mode_w == 720 && stub_mode_h == 1612);  // the window
+    SDL_GL_SwapBuffers();
+    CHECK(gl2_presents == 1);
+    stub_mouse_x = 100;
+    stub_mouse_y = 200;
+    stub_mouse_buttons = 1;
+    int x = -1, y = -1;
+    CHECK(SDL_GetMouseState(&x, &y) == 1 && x == 200 && y == 400);
+}
+
+// When it declines, nothing is presented through it, nor touches mapped.
+static void gles2_frame_declined(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    gl2_take = 0;
+    CHECK(SDL_SetVideoMode(1024, 768, 16, SDL_OPENGL) != NULL);
+    CHECK(gl2_w == 1024 && gl2_h == 768);
+    SDL_GL_SwapBuffers();
+    CHECK(gl2_presents == 0);
+    stub_mouse_x = 100;
+    stub_mouse_y = 278;
+    stub_mouse_buttons = 1;
+    int x = -1, y = -1;
+    CHECK(SDL_GetMouseState(&x, &y) == 1 && x == 100 && y == 322);  // GLES 1's mapping
+}
+
+// A title with a GLES 1 shim that declines (it draws with GLES 2) gets the
+// GLES 2 frame.
+static void gles1_declines_gles2_takes(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    // by path: a sanitizer's dlopen does not search the test's own RUNPATH
+    char path[4096];
+    const ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 32);
+    CHECK(n > 0);
+    path[n > 0 ? n : 0] = '\0';
+    char *slash = strrchr(path, '/');
+    if (slash) snprintf(slash, sizeof(path) - (size_t)(slash - path), "/shimtest/libgl1stub.so");
+    void *gl1 = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+    CHECK(gl1 != NULL);
+    const int *gl1_calls = gl1 ? dlsym(gl1, "stub_gl1_calls") : NULL;
+    CHECK(SDL_SetVideoMode(800, 480, 16, SDL_OPENGL) != NULL);
+    CHECK(gl1_calls && *gl1_calls == 1);               // asked first
+    CHECK(gl2_w == 800 && gl2_h == 480);
+    SDL_GL_SwapBuffers();
+    CHECK(gl2_presents == 1);
+}
+
 // A mode that fits is not retried when SDL fails it.
 static void fitting_mode_failure_returned(void)
 {
@@ -372,6 +464,9 @@ int main(void)
     failed += run("a title's event filter gets touches fixed", filter_gets_fixed_touches);
     failed += run("video info tells a device title its screen", video_info_tells_the_device_screen);
     failed += run("video info passed through otherwise", video_info_passed_through);
+    failed += run("a GLES 2 title gets its frame", gles2_title_gets_its_frame);
+    failed += run("a declined GLES 2 frame is left alone", gles2_frame_declined);
+    failed += run("GLES 2's frame when GLES 1's declines", gles1_declines_gles2_takes);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

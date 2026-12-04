@@ -34,7 +34,7 @@ HOSTCC  ?= clang
 HOSTCFLAGS := -O2 -Wall -static
 
 ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
-               $(OUT)/libvfpvec.so
+               $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -80,6 +80,12 @@ $(OUT)/libvfpvec.so: src/vfpvec_preload.c src/vfpvec.c src/vfpvec.h | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -ffp-contract=off -fno-math-errno -shared -Wl,-soname,libvfpvec.so \
 	    -o $@ src/vfpvec_preload.c src/vfpvec.c -lm
 
+# --- the offscreen frame for GLES 2 titles, preloaded by pdk-run ------------
+# No NEEDED on libGLESv2 or libEGL: every title gets it, and it finds both in
+# the title's own process once the SDL shim starts it.
+$(OUT)/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libgles2frame.so -o $@ src/gles2_frame.c src/present_geom.c -ldl
+
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -funwind-tables -shared -o $@ $< -ldl
@@ -109,6 +115,7 @@ install: $(ARM_TARGETS)
 	install -m 0644 $(OUT)/libSDL_cinema.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libGLES_CM.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libvfpvec.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libgles2frame.so $(SYSROOT)/usr/lib/
 	ln -sf libSDL-1.2.so.0 $(SYSROOT)/usr/lib/libSDL.so
 	@echo "staged into $(SYSROOT)/usr/lib"
 
@@ -119,7 +126,8 @@ install: $(ARM_TARGETS)
 VERSION ?= $(shell git -C $(TOP) describe --always --dirty 2>/dev/null || echo unknown)
 EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
 DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
-DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so
+DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so \
+             libgles2frame.so
 
 dist: $(DIST)
 
@@ -150,9 +158,25 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_libpdl
 	@if [ -n "$(YOCTO_X86)" ]; then $(MAKE) --no-print-directory test-gles-present; \
 	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
+	@if pkg-config --exists glesv2 egl; then $(MAKE) --no-print-directory test-gles2-frame; \
+	 else echo "SKIP test_gles2_frame: needs the host's GLES 2 and EGL (pkg-config glesv2 egl)"; fi
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
 	python3 -I tests/test_pdk_run.py
+
+# The GLES 2 frame on the host's Mesa, linked before libGLESv2 as pdk-run preloads it.
+$(OUT)/gles2test/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h | $(OUT)
+	mkdir -p $(OUT)/gles2test
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wno-unused-parameter -o $@ \
+	    src/gles2_frame.c src/present_geom.c -ldl
+
+$(OUT)/test_gles2_frame: tests/test_gles2_frame.c $(OUT)/gles2test/libgles2frame.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_gles2_frame.c \
+	    -Wl,--no-as-needed $(OUT)/gles2test/libgles2frame.so $$(pkg-config --libs glesv2 egl) \
+	    -Wl,-rpath,$(abspath $(OUT)/gles2test)
+
+test-gles2-frame: $(OUT)/test_gles2_frame
+	$(OUT)/test_gles2_frame
 
 $(OUT)/test_vfpvec: tests/test_vfpvec.c src/vfpvec.c src/vfpvec.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -ffp-contract=off -fno-math-errno -o $@ tests/test_vfpvec.c src/vfpvec.c -lm
@@ -203,11 +227,15 @@ $(OUT)/shimtest/libsdl12stub.so: tests/sdl12_stub.c $(OUT)/shimtest/libSDL2-2.0.
 	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libsdl12stub.so -o $@ $< \
 	    $(OUT)/shimtest/libSDL2-2.0.so.0
 
+$(OUT)/shimtest/libgl1stub.so: tests/gl1_stub.c | $(OUT)
+	mkdir -p $(OUT)/shimtest
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -o $@ $<
+
 $(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so \
-                      $(OUT)/shimtest/libSDL2-2.0.so.0
+                      $(OUT)/shimtest/libSDL2-2.0.so.0 $(OUT)/shimtest/libgl1stub.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_sdl_shim.c \
 	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so $(OUT)/shimtest/libSDL2-2.0.so.0 \
-	    -Wl,-rpath,'$$ORIGIN/shimtest'
+	    -ldl -Wl,-rpath,'$$ORIGIN/shimtest'
 
 # pmlog_lock.c as a library in front of a stub libPmLogLib.so, which it needs,
 # as libpdl needs the real one (through Palm's libcurl and libWebOsProxy).

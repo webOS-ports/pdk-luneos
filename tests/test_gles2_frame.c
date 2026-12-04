@@ -1,0 +1,340 @@
+// Host tests for src/gles2_frame.c on a real GLES 2: Mesa's llvmpipe, with an
+// RGBA pbuffer standing in for the card. A title's framebuffer 0 is the frame;
+// presenting draws the frame onto the card opaque, upright or turned, and puts
+// back every piece of state it touched. Before pdk_gl2_begin the library
+// leaves everything alone. Each case runs in a child of its own, as the
+// library keeps its frame in statics.
+//
+// The test links libgles2frame before libGLESv2, as pdk-run's preload puts it.
+//
+//   make test
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+// the library's
+int pdk_gl2_begin(int w, int h);
+void pdk_gl2_present(void);
+int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy);
+
+#define CARD_W 64
+#define CARD_H 128
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { failures++; \
+    printf("  CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static int egl_up(void)
+{
+    PFNEGLGETPLATFORMDISPLAYEXTPROC get_display =
+        (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    if (!get_display) return 0;
+    EGLDisplay d = get_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+    if (d == EGL_NO_DISPLAY || !eglInitialize(d, NULL, NULL)) return 0;
+    const EGLint want[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+                            EGL_NONE };
+    EGLConfig c;
+    EGLint n = 0;
+    if (!eglChooseConfig(d, want, &c, 1, &n) || n < 1) return 0;
+    const EGLint size[] = { EGL_WIDTH, CARD_W, EGL_HEIGHT, CARD_H, EGL_NONE };
+    EGLSurface s = eglCreatePbufferSurface(d, c, size);
+    eglBindAPI(EGL_OPENGL_ES_API);
+    const EGLint es2[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    EGLContext x = eglCreateContext(d, c, EGL_NO_CONTEXT, es2);
+    return s != EGL_NO_SURFACE && x != EGL_NO_CONTEXT && eglMakeCurrent(d, s, s, x);
+}
+
+// libGLESv2's own glBindFramebuffer, past the library's
+static void real_bind(GLuint fb)
+{
+    void (*bind)(GLenum, GLuint) = (void (*)(GLenum, GLuint))eglGetProcAddress("glBindFramebuffer");
+    bind(GL_FRAMEBUFFER, fb);
+}
+
+// the card's pixel, read past the library; the title's binding is put back
+static void card_pixel(int x, int y, unsigned char px[4])
+{
+    GLint was = 0;
+    void (*getiv)(GLenum, GLint *) = (void (*)(GLenum, GLint *))eglGetProcAddress("glGetIntegerv");
+    getiv(GL_FRAMEBUFFER_BINDING, &was);
+    real_bind(0);
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    real_bind((GLuint)was);
+}
+
+static GLuint program(void)
+{
+    static const char *vs = "attribute vec4 p; void main() { gl_Position = p; }";
+    static const char *fs = "precision mediump float; void main() { gl_FragColor = vec4(1.0); }";
+    GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(v, 1, &vs, NULL);
+    glShaderSource(f, 1, &fs, NULL);
+    glCompileShader(v);
+    glCompileShader(f);
+    GLuint p = glCreateProgram();
+    glAttachShader(p, v);
+    glAttachShader(p, f);
+    glLinkProgram(p);
+    return p;
+}
+
+// fill a rectangle of the frame with a colour, alpha 0
+static void fill(int x, int y, int w, int h, float r, float g, float b)
+{
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x, y, w, h);
+    glClearColor(r, g, b, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+}
+
+static int is(const unsigned char px[4], int r, int g, int b)
+{
+    return px[0] == r && px[1] == g && px[2] == b && px[3] == 255;
+}
+
+// A title draws a red frame with alpha 0 and leaves its own state set; the
+// frame comes out on the card opaque, and its state is as it left it.
+static void upright(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    CHECK(pdk_gl2_begin(32, 48) == 1);
+    GLint fb = -1;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
+    CHECK(fb == 0);                                 // the frame is the title's fb 0
+    fill(0, 0, 32, 48, 1.0f, 0.0f, 0.0f);
+
+    const GLuint prog = program();
+    GLuint tex[2], buf;
+    glGenTextures(2, tex);
+    glBindTexture(GL_TEXTURE_2D, tex[0]);           // unit 0's
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, tex[1]);
+    glGenBuffers(1, &buf);
+    glBindBuffer(GL_ARRAY_BUFFER, buf);
+    glBufferData(GL_ARRAY_BUFFER, 64, NULL, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_UNSIGNED_BYTE, GL_TRUE, 12, (const void *)8);
+    glEnableVertexAttribArray(0);
+    static const float elsewhere[2] = { 0.0f, 0.0f };
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, elsewhere);
+    glUseProgram(prog);
+    glEnable(GL_BLEND);
+    glEnable(GL_SCISSOR_TEST);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glScissor(1, 2, 3, 4);
+    glViewport(5, 6, 7, 8);
+    glColorMask(1, 1, 1, 0);
+    glClearColor(0.25f, 0.5f, 0.75f, 0.5f);
+
+    pdk_gl2_present();
+
+    unsigned char px[4];
+    card_pixel(CARD_W / 2, CARD_H / 2, px);
+    CHECK(is(px, 255, 0, 0));                       // red, opaque
+    if (!is(px, 255, 0, 0)) printf("  centre of card %u,%u,%u,%u\n", px[0], px[1], px[2], px[3]);
+    card_pixel(CARD_W / 2, 2, px);                  // the bar below the frame
+    CHECK(is(px, 0, 0, 0));
+
+    GLint v = -1, vp[4];
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &v);
+    CHECK(v == 0);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &v);
+    CHECK(v == (GLint)prog);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &v);
+    CHECK(v == GL_TEXTURE1);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &v);
+    CHECK(v == (GLint)tex[1]);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &v);
+    CHECK(v == (GLint)tex[0]);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &v);
+    CHECK(v == 0);
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &v);
+    CHECK(v == 1);
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_SIZE, &v);
+    CHECK(v == 3);
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_TYPE, &v);
+    CHECK(v == GL_UNSIGNED_BYTE);
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &v);
+    CHECK(v == GL_TRUE);
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &v);
+    CHECK(v == 12);
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &v);
+    CHECK(v == (GLint)buf);
+    void *ptr = NULL;
+    glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &ptr);
+    CHECK(ptr == (void *)8);
+    CHECK(glIsEnabled(GL_BLEND) && glIsEnabled(GL_SCISSOR_TEST) && glIsEnabled(GL_DEPTH_TEST) &&
+          glIsEnabled(GL_CULL_FACE) && !glIsEnabled(GL_STENCIL_TEST));
+    glGetIntegerv(GL_VIEWPORT, vp);
+    CHECK(vp[0] == 5 && vp[1] == 6 && vp[2] == 7 && vp[3] == 8);
+    glGetIntegerv(GL_SCISSOR_BOX, vp);
+    CHECK(vp[0] == 1 && vp[1] == 2 && vp[2] == 3 && vp[3] == 4);
+    GLboolean m[4] = { 0, 0, 0, 1 };
+    glGetBooleanv(GL_COLOR_WRITEMASK, m);
+    CHECK(m[0] && m[1] && m[2] && !m[3]);
+    float c[4] = { 0, 0, 0, 0 };
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, c);
+    CHECK(c[0] == 0.25f && c[1] == 0.5f && c[2] == 0.75f && c[3] == 0.5f);
+    CHECK(glGetError() == GL_NO_ERROR);
+
+    // a touch at the card's centre is at the frame's
+    int fx = -1, fy = -1;
+    CHECK(pdk_gl2_map_point(CARD_W / 2, CARD_H / 2, &fx, &fy) == 1);
+    CHECK(fx == 16 && fy == 24);
+
+    // the next frame is drawn into the frame again, not onto the card
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(1, 1, 1, 1);
+    glClearColor(0.0f, 1.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    card_pixel(CARD_W / 2, CARD_H / 2, px);
+    CHECK(is(px, 255, 0, 0));
+    pdk_gl2_present();
+    card_pixel(CARD_W / 2, CARD_H / 2, px);
+    CHECK(is(px, 0, 255, 0));
+}
+
+// A landscape frame on the upright card is turned a quarter, its top to the
+// card's right, so its left edge is along the card's top. Each quarter of the
+// frame its own colour, so a mirrored picture fails too. In GL's coordinates
+// on both, y up.
+static void turned(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    CHECK(pdk_gl2_begin(48, 32) == 1);
+    fill(0, 0, 24, 16, 1.0f, 0.0f, 0.0f);       // left bottom: red
+    fill(0, 16, 24, 16, 0.0f, 1.0f, 0.0f);      // left top: green
+    fill(24, 0, 24, 16, 0.0f, 0.0f, 1.0f);      // right bottom: blue
+    fill(24, 16, 24, 16, 1.0f, 1.0f, 1.0f);     // right top: white
+    pdk_gl2_present();
+    // the frame is 64 wide on the card and 96 high, from y 16 to 112
+    unsigned char px[4];
+    card_pixel(16, 100, px);                    // card's top left
+    CHECK(is(px, 255, 0, 0));
+    card_pixel(48, 100, px);                    // top right
+    CHECK(is(px, 0, 255, 0));
+    card_pixel(16, 28, px);                     // bottom left
+    CHECK(is(px, 0, 0, 255));
+    card_pixel(48, 28, px);                     // bottom right
+    CHECK(is(px, 255, 255, 255));
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// A title's vertex array object is put aside while the frame is drawn, and
+// left as it was. Mesa gives a GLES 3 context for a GLES 2 request.
+static void vertex_array_kept(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    void (*gen_vao)(GLsizei, GLuint *) = (void (*)(GLsizei, GLuint *))eglGetProcAddress("glGenVertexArrays");
+    void (*bind_vao)(GLuint) = (void (*)(GLuint))eglGetProcAddress("glBindVertexArray");
+    const char *version = (const char *)glGetString(GL_VERSION);
+    if (!gen_vao || !bind_vao || !version || strncmp(version, "OpenGL ES 3", 11) != 0) {
+        printf("  no GLES 3 context here (%s): nothing to check\n", version ? version : "-");
+        return;
+    }
+    CHECK(pdk_gl2_begin(32, 48) == 1);
+    fill(0, 0, 32, 48, 1.0f, 0.0f, 0.0f);
+    GLuint vao, buf;
+    gen_vao(1, &vao);
+    bind_vao(vao);
+    glGenBuffers(1, &buf);
+    glBindBuffer(GL_ARRAY_BUFFER, buf);
+    glVertexAttribPointer(0, 2, GL_SHORT, GL_FALSE, 4, (const void *)16);
+    glEnableVertexAttribArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    pdk_gl2_present();
+
+    unsigned char px[4];
+    card_pixel(CARD_W / 2, CARD_H / 2, px);
+    CHECK(is(px, 255, 0, 0));
+    GLint v = -1;
+    glGetIntegerv(0x85B5 /* VERTEX_ARRAY_BINDING */, &v);
+    CHECK(v == (GLint)vao);
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &v);
+    CHECK(v == (GLint)buf);
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_TYPE, &v);
+    CHECK(v == GL_SHORT);
+    void *ptr = NULL;
+    glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &ptr);
+    CHECK(ptr == (void *)16);
+    bind_vao(0);                                    // the default one: untouched too
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &v);
+    CHECK(v == 0);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// Before pdk_gl2_begin a title's framebuffer 0 is the card, and presenting
+// draws nothing.
+static void inert(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    GLuint fb;
+    glGenFramebuffers(1, &fb);
+    glBindFramebuffer(GL_FRAMEBUFFER, fb);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    GLint v = -1;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &v);
+    CHECK(v == 0);
+    glClearColor(0.0f, 0.0f, 1.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    pdk_gl2_present();
+    unsigned char px[4];
+    glReadPixels(CARD_W / 2, CARD_H / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK(is(px, 0, 0, 255));
+    int fx, fy;
+    CHECK(pdk_gl2_map_point(1, 1, &fx, &fy) == 0);
+}
+
+// A mode the frame cannot be: none, and the card is left the title's.
+static void bad_sizes_refused(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    CHECK(pdk_gl2_begin(0, 48) == 0);
+    CHECK(pdk_gl2_begin(32, -1) == 0);
+    CHECK(pdk_gl2_begin(4097, 48) == 0);
+    CHECK(glGetError() == GL_NO_ERROR);         // nothing asked of GL
+    setenv("PDK_GL_NO_OFFSCREEN", "1", 1);
+    CHECK(pdk_gl2_begin(32, 48) == 0);
+    unsetenv("PDK_GL_NO_OFFSCREEN");
+    GLint v = -1;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &v);
+    CHECK(v == 0);
+}
+
+static int run(const char *name, void (*fn)(void))
+{
+    fflush(stdout);
+    pid_t p = fork();
+    if (p == 0) { fn(); fflush(stdout); _exit(failures ? 1 : 0); }
+    int st = 0;
+    waitpid(p, &st, 0);
+    const int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    printf("%s %s\n", ok ? "ok  " : "FAIL", name);
+    return ok ? 0 : 1;
+}
+
+int main(void)
+{
+    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    int bad = 0;
+    bad += run("frame presented opaque, state kept, touch mapped", upright);
+    bad += run("landscape frame turned on the upright card", turned);
+    bad += run("a title's vertex array object kept", vertex_array_kept);
+    bad += run("nothing changes before begin", inert);
+    bad += run("bad sizes refused", bad_sizes_refused);
+    printf(bad ? "%d failed\n" : "all passed\n", bad);
+    return bad ? 1 : 0;
+}

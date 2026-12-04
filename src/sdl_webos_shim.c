@@ -65,6 +65,23 @@ int pdkshim_mode_w;
 int pdkshim_mode_h;
 int pdkshim_mode_gl;
 
+// Which GLES shim draws a GL title's frame: GLES 1's (libGLES_CM, pdk_gl_*) or,
+// for a GLES 2 title, libgles2frame's (pdk_gl2_*). Set at each GL mode-set.
+static int s_gl2_frame;
+
+static int frame_family(void)
+{
+    return __atomic_load_n(&s_gl2_frame, __ATOMIC_ACQUIRE);
+}
+
+// That shim's function `what` (begin, present, map_point, frame_size), or NULL.
+static void *frame_fn(const char *what)
+{
+    char name[32];
+    snprintf(name, sizeof(name), "%s%s", frame_family() ? "pdk_gl2_" : "pdk_gl_", what);
+    return dlsym(RTLD_DEFAULT, name);
+}
+
 static void (*s_resize_cb)(int, int);
 static void (*s_activate_cb)(int);
 static void (*s_paused_cb)(int);
@@ -257,10 +274,16 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     // card at one scale. It gets its own mode then, unclamped: Driver HD asks for
     // 1024x768, and given the clamped 720x1612 it falls back to a 320x480 layout
     // in one corner. The window itself is made fullscreen so it fills the card.
-    int (*gl_begin)(int, int) = NULL;
+    // A GLES 2 title, which never loads libGLES_CM, gets the same from
+    // libgles2frame (pdk_gl2_begin), which pdk-run preloads.
+    int (*gl_begin)(int, int) = NULL, (*gl2_begin)(int, int) = NULL;
     if ((flags & SDL_OPENGL) && !getenv("PDK_GL_NO_OFFSCREEN")) {
         void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_begin");
         memcpy(&gl_begin, &sym, sizeof(gl_begin));
+        sym = dlsym(RTLD_DEFAULT, "pdk_gl2_begin");
+        memcpy(&gl2_begin, &sym, sizeof(gl2_begin));
+        if (!gl_begin)
+            gl_begin = gl2_begin;
     }
     int asked_w, asked_h;
     int clamp_w = 0, clamp_h = 0;  // the panel, should an oversized mode fail
@@ -384,7 +407,14 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         s = real(w, h, bpp, flags);
     }
     if (gl_begin && s) {
-        if (gl_begin(asked_w, asked_h)) {
+        // A title that links libGLES_CM may still draw with GLES 2 (NME's
+        // engine links both): the GLES 1 shim then declines, and GLES 2's takes it.
+        int framed = gl_begin(asked_w, asked_h);
+        int gl2 = framed && gl_begin == gl2_begin;
+        if (!framed && gl2_begin && gl_begin != gl2_begin)
+            framed = gl2 = gl2_begin(asked_w, asked_h);
+        __atomic_store_n(&s_gl2_frame, gl2, __ATOMIC_RELEASE);
+        if (framed) {
             // what the title asked for, which is what it draws into; a GL surface
             // has no pixels, so only the size it reports changes
             s->w = asked_w;
@@ -522,10 +552,10 @@ static void fix_event_coords(void *ev)
         // move by the distance the game expects.
         int sw = 0, sh = 0;
         static int (*frame_size)(int *, int *);
-        static int frame_probed;
-        if (!frame_probed) {
-            frame_probed = 1;
-            void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_frame_size");
+        static int frame_probed = -1;
+        if (frame_probed != frame_family()) {
+            frame_probed = frame_family();
+            void *sym = frame_fn("frame_size");
             memcpy(&frame_size, &sym, sizeof(frame_size));
         }
         if (!frame_size || !frame_size(&sw, &sh))
@@ -921,10 +951,10 @@ static int scale_mouse(int *x, int *y)
     // A GL title drawing into its own framebuffer: map through the rectangle the
     // GLES shim draws that frame into, so a touch lands where the picture is.
     static int (*gl_map)(int, int, int *, int *);
-    static int gl_map_probed;
-    if (!gl_map_probed) {
-        gl_map_probed = 1;
-        void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_map_point");
+    static int gl_map_probed = -1;
+    if (gl_map_probed != frame_family()) {
+        gl_map_probed = frame_family();
+        void *sym = frame_fn("map_point");
         memcpy(&gl_map, &sym, sizeof(gl_map));
     }
     if (gl_map) {
@@ -1160,12 +1190,12 @@ void SDL_GL_SwapBuffers(void)
 {
     static void (*real)(void);
     static void (*present)(void);
-    static int probed;
-    if (!probed) {
-        probed = 1;
+    static int probed = -1;
+    if (probed != frame_family()) {
+        probed = frame_family();
         void *sym = dlsym(RTLD_NEXT, "SDL_GL_SwapBuffers");
         memcpy(&real, &sym, sizeof(real));
-        sym = dlsym(RTLD_DEFAULT, "pdk_gl_present");
+        sym = frame_fn("present");
         memcpy(&present, &sym, sizeof(present));
     }
     if (present)
