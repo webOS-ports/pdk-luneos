@@ -57,3 +57,20 @@ struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 
 int SDL_GL_LoadLibrary(const char *path) { (void)path; return 0; }
 void *SDL_GL_GetProcAddress(const char *name) { (void)name; return NULL; }
+
+// sdl12-compat's event calls: hand out stub_event once per stub_event_pending.
+unsigned char stub_event[64];
+int stub_event_pending;
+
+static int next_event(void *event)
+{
+    if (!stub_event_pending)
+        return 0;
+    stub_event_pending--;
+    if (event)
+        memcpy(event, stub_event, sizeof stub_event);
+    return 1;
+}
+
+int SDL_PollEvent(void *event) { return next_event(event); }
+int SDL_WaitEvent(void *event) { return next_event(event); }

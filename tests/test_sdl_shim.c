@@ -24,6 +24,10 @@ extern char stub_render_driver[32];
 extern uint32_t stub_mode_flags;
 extern int stub_mode_calls;
 void stub_reset(void);
+extern unsigned char stub_event[64];
+extern int stub_event_pending;
+int SDL_PollEvent(void *event);
+int SDL_WaitEvent(void *event);
 
 #define SDL_OPENGL 0x00000002u
 #define PROFILE_MASK 21
@@ -85,6 +89,44 @@ static void gl_title_gets_its_profile_but_no_renderer(void)
     CHECK(stub_mode_flags & SDL_OPENGL);
 }
 
+// An SDL 1.2 event as sdl12-compat fills it: type, which, button, state, x, y.
+static void queue_event(unsigned char type, unsigned char which, unsigned x, unsigned y)
+{
+    memset(stub_event, 0, sizeof stub_event);
+    stub_event[0] = type;
+    stub_event[1] = which;
+    stub_event[2] = 1;
+    stub_event[4] = (unsigned char)x;
+    stub_event[5] = (unsigned char)(x >> 8);
+    stub_event[6] = (unsigned char)y;
+    stub_event[7] = (unsigned char)(y >> 8);
+    stub_event_pending = 1;
+}
+
+// A touch arrives with SDL2's SDL_TOUCH_MOUSEID in "which" (255 once cut to a
+// byte); Palm's SDL said finger 0, and Hero of Sparta drops anything else.
+static void touch_is_finger_zero(void)
+{
+    static const unsigned char mouse[] = { 4, 5, 6 };  // motion, button down, up
+    unsigned char ev[64];
+    for (size_t i = 0; i < sizeof mouse; i++) {
+        queue_event(mouse[i], 255, 300, 470);
+        CHECK(SDL_PollEvent(ev) == 1);
+        CHECK(ev[0] == mouse[i] && ev[1] == 0 && ev[2] == 1);
+        CHECK((ev[4] | ev[5] << 8) == 300 && (ev[6] | ev[7] << 8) == 470);
+        queue_event(mouse[i], 255, 300, 470);
+        CHECK(SDL_WaitEvent(ev) == 1);
+        CHECK(ev[0] == mouse[i] && ev[1] == 0);
+    }
+    queue_event(2, 3, 0, 0);                            // key down: "which" is the keyboard
+    CHECK(SDL_PollEvent(ev) == 1 && ev[1] == 3);
+    queue_event(1, 1, 0, 0);                            // active event: "which" is "gain"
+    CHECK(SDL_PollEvent(ev) == 1 && ev[1] == 1);
+    CHECK(SDL_PollEvent(ev) == 0);
+    queue_event(5, 255, 0, 0);
+    CHECK(SDL_PollEvent(NULL) == 1);                    // only asks whether there is one
+}
+
 static int run(const char *name, void (*test)(void))
 {
     fflush(stdout);
@@ -116,6 +158,7 @@ int main(void)
     failed += run("PDK_NO_GLES leaves SDL2 alone", no_gles_leaves_sdl2_alone);
     failed += run("a GL title gets its profile but no renderer",
                   gl_title_gets_its_profile_but_no_renderer);
+    failed += run("a touch is finger 0", touch_is_finger_zero);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

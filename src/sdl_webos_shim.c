@@ -408,6 +408,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 
 #define SDL12_VIDEORESIZE 16
 // SDL 1.2's SDL_EventType, for the input trace below.
+#define SDL12_ACTIVEEVENT      1
 #define SDL12_KEYDOWN          2
 #define SDL12_KEYUP            3
 #define SDL12_MOUSEMOTION      4
@@ -453,7 +454,11 @@ static void trace_event(const void *ev, const char *from)
         const unsigned char *b = ev;
         unsigned x = (unsigned)b[4] | ((unsigned)b[5] << 8);
         unsigned y = (unsigned)b[6] | ((unsigned)b[7] << 8);
-        TRACE("%s: type=%u at %u,%u", from, type, x, y);
+        TRACE("%s: type=%u at %u,%u which=%u button=%u", from, type, x, y, b[1], b[2]);
+        seen++;
+    } else if (type == SDL12_ACTIVEEVENT) {
+        const unsigned char *b = ev;
+        TRACE("%s: active gain=%u state=0x%x", from, b[1], b[2]);
         seen++;
     } else if (type == SDL12_KEYDOWN || type == SDL12_KEYUP) {
         TRACE("%s: key event type=%u", from, type);
@@ -478,6 +483,14 @@ static void fix_event_coords(void *ev)
     if (type != SDL12_MOUSEMOTION && type != SDL12_MOUSEBUTTONDOWN &&
         type != SDL12_MOUSEBUTTONUP)
         return;
+
+    // "which": Palm's SDL put the finger number here, 0 for the first finger,
+    // and Gameloft titles (Hero of Sparta, N.O.V.A.) index their touch slots
+    // with it. sdl12-compat copies SDL2's mouse id instead, and for a touch that
+    // is SDL_TOUCH_MOUSEID (-1), so button events arrive as finger 255 and
+    // those games drop every press. Only one pointer gets through sdl12-compat,
+    // so it is always the first finger.
+    b[1] = 0;
 
     int x = 0, y = 0;
     if (!scale_mouse(&x, &y)) return;
