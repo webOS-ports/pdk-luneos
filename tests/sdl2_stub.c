@@ -74,3 +74,16 @@ static int next_event(void *event)
 
 int SDL_PollEvent(void *event) { return next_event(event); }
 int SDL_WaitEvent(void *event) { return next_event(event); }
+
+// SDL2's (and sdl12-compat's) pointer: window pixels and buttons.
+int stub_mouse_x, stub_mouse_y;
+unsigned stub_mouse_buttons;
+
+// SDL2's own: Uint32 buttons. sdl12-compat's SDL 1.2 one (Uint8) is in
+// sdl12_stub.c, the library the shim's RTLD_NEXT reaches first.
+uint32_t SDL_GetMouseState(int *x, int *y)
+{
+    if (x) *x = stub_mouse_x;
+    if (y) *y = stub_mouse_y;
+    return stub_mouse_buttons;
+}

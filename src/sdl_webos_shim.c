@@ -875,9 +875,15 @@ Uint8 SDL_GetMultiMouseState(int index, int *x, int *y)
     if (!real) real = (mousestate_fn)dlsym(RTLD_NEXT, "SDL_GetMouseState");
     if (index != 0 || !real) { if (x) *x = 0; if (y) *y = 0; return 0; }
     Uint8 r = real(x, y);
+    // the same window-to-game mapping as SDL_GetMouseState: Atlantis Sky Patrol
+    // reads its touches only here, and without it every tap below the top of
+    // the screen landed short of where it was made
+    (void)scale_mouse(x, y);
     if (verbose()) {
         static int seen;
-        if (seen < 20) {
+        static Uint8 last;
+        if (seen < trace_max() && r != last) {  // presses and releases, not every poll
+            last = r;
             TRACE("GetMultiMouseState(%d) -> %d,%d buttons=0x%x",
                   index, x ? *x : -1, y ? *y : -1, (unsigned)r);
             seen++;

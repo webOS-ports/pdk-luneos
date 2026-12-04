@@ -27,6 +27,21 @@ void stub_reset(void);
 extern unsigned char stub_event[64];
 extern int stub_event_pending;
 int SDL_PollEvent(void *event);
+extern int stub_mouse_x, stub_mouse_y;
+extern unsigned stub_mouse_buttons;
+extern int pdkshim_mode_w, pdkshim_mode_h;
+unsigned char SDL_GetMultiMouseState(int index, int *x, int *y);
+unsigned char SDL_GetMouseState(int *x, int *y);
+
+// Stands in for the GLES shim's mapping from window pixels into the frame a GL
+// title draws (found by the SDL shim with dlsym, hence -rdynamic): the frame
+// fills the window's width and is squeezed to 1390/1612 of its height.
+int pdk_gl_map_point(int wx, int wy, int *fx, int *fy)
+{
+    *fx = wx;
+    *fy = (int)((long)wy * 1612 / 1390);
+    return 1;
+}
 int SDL_WaitEvent(void *event);
 
 #define SDL_OPENGL 0x00000002u
@@ -127,6 +142,25 @@ static void touch_is_finger_zero(void)
     CHECK(SDL_PollEvent(NULL) == 1);                    // only asks whether there is one
 }
 
+// Palm's multi-touch call must map the pointer into the game's space like
+// SDL_GetMouseState does: Atlantis Sky Patrol reads its taps only through it.
+static void multi_mouse_is_mapped(void)
+{
+    pdkshim_mode_w = 720;
+    pdkshim_mode_h = 1612;
+    stub_mouse_x = 429;
+    stub_mouse_y = 710;
+    stub_mouse_buttons = 1;
+    int x = -1, y = -1;
+    CHECK(SDL_GetMultiMouseState(0, &x, &y) == 1);
+    CHECK(x == 429 && y == 823);
+    x = y = -1;
+    CHECK(SDL_GetMouseState(&x, &y) == 1 && x == 429 && y == 823);
+    x = y = -1;
+    CHECK(SDL_GetMultiMouseState(1, &x, &y) == 0 && x == 0 && y == 0);  // one pointer
+    CHECK(SDL_GetMultiMouseState(0, NULL, NULL) == 1);
+}
+
 static int run(const char *name, void (*test)(void))
 {
     fflush(stdout);
@@ -159,6 +193,7 @@ int main(void)
     failed += run("a GL title gets its profile but no renderer",
                   gl_title_gets_its_profile_but_no_renderer);
     failed += run("a touch is finger 0", touch_is_finger_zero);
+    failed += run("multi-touch point 0 is mapped like the mouse", multi_mouse_is_mapped);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

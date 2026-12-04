@@ -195,9 +195,15 @@ $(OUT)/shimtest/libsdlshim.so: src/sdl_webos_shim.c src/present_geom.c src/palm_
 	$(HOSTCC) -O1 -g -Wall -Wextra -Wno-unused-parameter -fPIC -shared -Wl,-soname,libsdlshim.so -o $@ \
 	    src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c -ldl
 
-$(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libSDL2-2.0.so.0
-	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_sdl_shim.c \
-	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libSDL2-2.0.so.0 -Wl,-rpath,'$$ORIGIN/shimtest'
+$(OUT)/shimtest/libsdl12stub.so: tests/sdl12_stub.c $(OUT)/shimtest/libSDL2-2.0.so.0
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libsdl12stub.so -o $@ $< \
+	    $(OUT)/shimtest/libSDL2-2.0.so.0
+
+$(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so \
+                      $(OUT)/shimtest/libSDL2-2.0.so.0
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_sdl_shim.c \
+	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so $(OUT)/shimtest/libSDL2-2.0.so.0 \
+	    -Wl,-rpath,'$$ORIGIN/shimtest'
 
 # pmlog_lock.c as a library in front of a stub libPmLogLib.so, which it needs,
 # as libpdl needs the real one (through Palm's libcurl and libWebOsProxy).
