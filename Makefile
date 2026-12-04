@@ -47,8 +47,8 @@ $(OUT):
 # symbols being available transitively - drop them and 7+ titles die at load with
 # "undefined symbol: curl_easy_init". --no-as-needed keeps them recorded even
 # though this libpdl does not call into them itself.
-$(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c -ldl \
+$(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c src/pmlog_lock.c -ldl \
 	    -L$(SYSROOT)/usr/lib -Wl,--no-as-needed \
 	    -l:libcurl.so.4 -l:libssl.so.0.9.8 -l:libcrypto.so.0.9.8 -l:libsqlite3.so.0
 
@@ -130,12 +130,13 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
-      $(OUT)/test_sdl_shim
+      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
 	$(OUT)/test_palm_glattr
 	$(OUT)/test_sdl_shim
+	$(OUT)/test_pmlog_lock
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
 
@@ -166,6 +167,20 @@ $(OUT)/shimtest/libsdlshim.so: src/sdl_webos_shim.c src/present_geom.c src/palm_
 $(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libSDL2-2.0.so.0
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_sdl_shim.c \
 	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libSDL2-2.0.so.0 -Wl,-rpath,'$$ORIGIN/shimtest'
+
+# pmlog_lock.c as a library in front of a stub libPmLogLib.so, which it needs,
+# as libpdl needs the real one (through Palm's libcurl and libWebOsProxy).
+$(OUT)/pmlogtest/libPmLogLib.so: tests/pmlog_stub.c | $(OUT)
+	mkdir -p $(OUT)/pmlogtest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -fsemantic-interposition -shared -Wl,-soname,libPmLogLib.so -o $@ $<
+
+$(OUT)/pmlogtest/libpmloglock.so: src/pmlog_lock.c $(OUT)/pmlogtest/libPmLogLib.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libpmloglock.so -o $@ src/pmlog_lock.c \
+	    -Wl,--no-as-needed $(OUT)/pmlogtest/libPmLogLib.so -ldl
+
+$(OUT)/test_pmlog_lock: tests/test_pmlog_lock.c $(OUT)/pmlogtest/libpmloglock.so $(OUT)/pmlogtest/libPmLogLib.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_pmlog_lock.c \
+	    $(OUT)/pmlogtest/libpmloglock.so $(OUT)/pmlogtest/libPmLogLib.so -Wl,-rpath,'$$ORIGIN/pmlogtest'
 
 clean:
 	rm -rf $(OUT)
