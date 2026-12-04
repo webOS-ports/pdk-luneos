@@ -105,3 +105,8 @@ static stub_filter_fn stub_filter;
 void SDL_SetEventFilter(stub_filter_fn f) { stub_filter = f; }
 int stub_filter_set(void) { return stub_filter != NULL; }
 int stub_run_filter(void) { return stub_filter ? stub_filter(stub_event) : -1; }
+
+// sdl12-compat's video info, which tells the panel
+typedef struct sdl12_videoinfo { uint32_t flags, video_mem; void *vfmt; int current_w, current_h; } stub_videoinfo;
+stub_videoinfo stub_vi = { 0x1, 0, NULL, 720, 1612 };
+const stub_videoinfo *SDL_GetVideoInfo(void) { return &stub_vi; }

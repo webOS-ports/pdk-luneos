@@ -624,6 +624,41 @@ eventfilter_fn SDL_GetEventFilter(void)
     return __atomic_load_n(&s_title_filter, __ATOMIC_ACQUIRE);
 }
 
+// ------------------------------------------------------------ SDL_GetVideoInfo
+//
+// A title made for one device is given that device's screen (SetVideoMode
+// above, PDL_GetScreenMetrics in libpdl), and has to be told the same screen
+// when it asks SDL. Bubbbles lays out a 320-wide screen of the shape
+// current_w/h gives and hit-tests touches in it: told the panel while drawing
+// into a Pre's 320x480, it drew only a corner of its layout.
+
+typedef struct sdl12_videoinfo {
+    uint32_t flags;     // the hw_available ... blit_fill bitfields
+    uint32_t video_mem;
+    void *vfmt;
+    int current_w;
+    int current_h;
+} sdl12_videoinfo;
+
+const sdl12_videoinfo *SDL_GetVideoInfo(void)
+{
+    static const sdl12_videoinfo *(*real)(void);
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_GetVideoInfo");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    const sdl12_videoinfo *vi = real ? real() : NULL;
+    int w = 0, h = 0;
+    if (!vi || getenv("PDK_GL_NO_OFFSCREEN") ||
+        !present_device_screen(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h))
+        return vi;
+    static _Thread_local sdl12_videoinfo told;
+    told = *vi;
+    told.current_w = w;
+    told.current_h = h;
+    return &told;
+}
+
 // -------------------------------------------------------------- SDL_WebOsHook*
 //
 // libpdl calls these to push window properties into the compositor. On LuneOS the

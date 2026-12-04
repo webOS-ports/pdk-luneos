@@ -141,6 +141,12 @@ class PreTitle(Launch):
         self.assertEqual(set(self.devices().values()), {"devices=101,701"})
 
 
+class SchoepsTitle(PreTitle):
+    """Another on that list, whose touches missed on the panel."""
+
+    APP = "com.thomasschoeps.app.superjump"
+
+
 class UnlistedTitle(Launch):
     APP = "com.shortwaystudios.hypnotoad2"
 

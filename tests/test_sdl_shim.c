@@ -24,6 +24,9 @@ extern char stub_render_driver[32];
 extern uint32_t stub_mode_flags;
 extern int stub_mode_calls;
 extern int stub_mode_w, stub_mode_h, stub_mode_fail;
+typedef struct sdl12_videoinfo { uint32_t flags, video_mem; void *vfmt; int current_w, current_h; } videoinfo;
+extern videoinfo stub_vi;
+const videoinfo *SDL_GetVideoInfo(void);
 void stub_reset(void);
 extern unsigned char stub_event[64];
 extern int stub_event_pending;
@@ -239,6 +242,32 @@ static void native_request_gets_the_panel(void)
     CHECK(!(stub_mode_flags & SDL_FULLSCREEN));
 }
 
+// A title made for one device is told that device's screen when it asks SDL,
+// with the rest of what SDL says kept...
+static void video_info_tells_the_device_screen(void)
+{
+    stub_reset();
+    setenv("PDK_DEVICES", "101", 1);
+    unsetenv("PDK_GL_NO_OFFSCREEN");
+    const videoinfo *vi = SDL_GetVideoInfo();
+    CHECK(vi && vi->current_w == 320 && vi->current_h == 480);
+    CHECK(vi && vi->flags == stub_vi.flags && vi->vfmt == stub_vi.vfmt);
+    CHECK(stub_vi.current_w == 720 && stub_vi.current_h == 1612);  // sdl12-compat's own untouched
+}
+
+// ...and any other title, or one with the offscreen frame turned off, what SDL says.
+static void video_info_passed_through(void)
+{
+    stub_reset();
+    unsetenv("PDK_DEVICES");
+    unsetenv("PDK_ART_SCREEN");
+    CHECK(SDL_GetVideoInfo() == &stub_vi);
+    setenv("PDK_DEVICES", "101", 1);
+    setenv("PDK_GL_NO_OFFSCREEN", "1", 1);
+    CHECK(SDL_GetVideoInfo() == &stub_vi);
+    unsetenv("PDK_GL_NO_OFFSCREEN");
+}
+
 // A mode that fits is not retried when SDL fails it.
 static void fitting_mode_failure_returned(void)
 {
@@ -341,6 +370,8 @@ int main(void)
     failed += run("a native request gets its device's screen", native_request_gets_its_device_screen);
     failed += run("a native request gets the panel otherwise", native_request_gets_the_panel);
     failed += run("a title's event filter gets touches fixed", filter_gets_fixed_touches);
+    failed += run("video info tells a device title its screen", video_info_tells_the_device_screen);
+    failed += run("video info passed through otherwise", video_info_passed_through);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }
