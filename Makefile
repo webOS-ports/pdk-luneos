@@ -83,8 +83,10 @@ $(OUT)/libvfpvec.so: src/vfpvec_preload.c src/vfpvec.c src/vfpvec.h | $(OUT)
 # --- the offscreen frame for GLES 2 titles, preloaded by pdk-run ------------
 # No NEEDED on libGLESv2 or libEGL: every title gets it, and it finds both in
 # the title's own process once the SDL shim starts it.
-$(OUT)/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libgles2frame.so -o $@ src/gles2_frame.c src/present_geom.c -ldl
+$(OUT)/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h src/texdecode.c \
+                          src/texdecode.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libgles2frame.so -o $@ \
+	    src/gles2_frame.c src/present_geom.c src/texdecode.c -ldl
 
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
@@ -165,10 +167,11 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	python3 -I tests/test_pdk_run.py
 
 # The GLES 2 frame on the host's Mesa, linked before libGLESv2 as pdk-run preloads it.
-$(OUT)/gles2test/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h | $(OUT)
+$(OUT)/gles2test/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h \
+                                    src/texdecode.c src/texdecode.h | $(OUT)
 	mkdir -p $(OUT)/gles2test
-	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wno-unused-parameter -o $@ \
-	    src/gles2_frame.c src/present_geom.c -ldl
+	$(HOSTCC) -O1 -g -fPIC -fvisibility=hidden -shared -Wall -Wextra -Wno-unused-parameter -o $@ \
+	    src/gles2_frame.c src/present_geom.c src/texdecode.c -ldl
 
 $(OUT)/test_gles2_frame: tests/test_gles2_frame.c $(OUT)/gles2test/libgles2frame.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_gles2_frame.c \

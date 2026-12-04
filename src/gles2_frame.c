@@ -10,13 +10,24 @@
 // pdk-run preloads this library into every title, so that its glBindFramebuffer
 // and glGetIntegerv come before libGLESv2's. It does nothing until the SDL shim
 // calls pdk_gl2_begin after a GL mode-set that the GLES 1 shim did not take.
+//
+// It also decodes the compressed textures the Palm GPUs took and Mesa does not,
+// and names them in GL_EXTENSIONS, as the GLES 1 shim does for its titles:
+// Asphalt 6 uploads its art as ATC, which Mesa refuses, and drew every surface
+// in one flat colour. Built with hidden visibility: only what is marked EXPORT
+// is seen outside, so its copy of texdecode never stands in for the GLES 1
+// shim's.
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include "present_geom.h"
+#include "texdecode.h"
+
+#define EXPORT __attribute__((visibility("default")))
 
 typedef unsigned int GLenum;
 typedef unsigned int GLuint;
@@ -299,7 +310,7 @@ static GLuint make_program(void)
 // Called by the SDL shim after a GL mode-set. Returns 1 when the title now
 // draws into a w x h framebuffer of its own, 0 when it draws to the card.
 int pdk_gl2_begin(int w, int h);
-int pdk_gl2_begin(int w, int h)
+EXPORT int pdk_gl2_begin(int w, int h)
 {
     if (getenv("PDK_GL_NO_OFFSCREEN") || w <= 0 || h <= 0 || w > 4096 || h > 4096)
         return 0;
@@ -392,7 +403,7 @@ static int drawable_size(int *w, int *h)
 // Draw the frame onto the card. Called by the SDL shim before every swap.
 // Everything it changes is put back: the title knows nothing of this.
 void pdk_gl2_present(void);
-void pdk_gl2_present(void)
+EXPORT void pdk_gl2_present(void)
 {
     if (!active_here())
         return;
@@ -480,7 +491,7 @@ void pdk_gl2_present(void)
 // A touch at window point (wx, wy) in the title's frame, for the SDL shim.
 // Returns 1 with *fx, *fy set while the frame is presented, 0 otherwise.
 int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy);
-int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy)
+EXPORT int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy)
 {
     if (!off_active || off_dh <= 0)
         return 0;
@@ -489,7 +500,7 @@ int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy)
 
 // The frame's size on the card, for scaling relative motion. 1 while presented.
 int pdk_gl2_frame_size(int *w, int *h);
-int pdk_gl2_frame_size(int *w, int *h)
+EXPORT int pdk_gl2_frame_size(int *w, int *h)
 {
     if (!off_active || off_rect.w <= 0 || off_rect.h <= 0)
         return 0;
@@ -499,14 +510,14 @@ int pdk_gl2_frame_size(int *w, int *h)
 }
 
 // The title's framebuffer 0 is ours.
-void glBindFramebuffer(GLenum target, GLuint fb)
+EXPORT void glBindFramebuffer(GLenum target, GLuint fb)
 {
     NEXT(gl.bind_fb, "glBindFramebuffer");
     if (!gl.bind_fb) return;
     gl.bind_fb(target, (fb == 0 && active_here()) ? off_fb : fb);
 }
 
-void glGetIntegerv(GLenum pname, GLint *params)
+EXPORT void glGetIntegerv(GLenum pname, GLint *params)
 {
     NEXT(gl.getiv, "glGetIntegerv");
     if (!gl.getiv) return;
@@ -514,4 +525,56 @@ void glGetIntegerv(GLenum pname, GLint *params)
     if ((pname == GL_FRAMEBUFFER_BINDING || pname == GL_READ_FRAMEBUFFER_BINDING) && params &&
         (GLuint)*params == off_fb && active_here())
         *params = 0;
+}
+
+// --- compressed textures the Palm GPUs took and Mesa does not ---------------
+//
+// As in gles_oes_shim.c: ATC (the TouchPad's Adreno) and PVRTC (the Pre's
+// PowerVR) decoded to RGBA and uploaded in their place; every other format
+// goes to Mesa as it is.
+
+EXPORT void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat,
+                                   GLsizei width, GLsizei height, GLint border,
+                                   GLsizei imageSize, const void *data)
+{
+    static void (*real)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void *);
+    NEXT(real, "glCompressedTexImage2D");
+    if (texdecode_supported(internalformat) && imageSize >= 0 && border == 0) {
+        NEXT(gl.tex_image, "glTexImage2D");
+        uint8_t *rgba = (width > 0 && height > 0 && width <= 4096 && height <= 4096)
+            ? malloc((size_t)width * (size_t)height * 4) : NULL;
+        if (rgba && gl.tex_image &&
+            texdecode_rgba(internalformat, width, height, data, (size_t)imageSize, rgba) == 0) {
+            if (verbose())
+                fprintf(stderr, "[gles2-frame] decoded 0x%x %dx%d level %d to RGBA\n",
+                        internalformat, width, height, level);
+            gl.tex_image(target, level, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            free(rgba);
+            return;
+        }
+        free(rgba);
+        if (verbose())
+            fprintf(stderr, "[gles2-frame] could not decode 0x%x %dx%d (%d bytes), passing it on\n",
+                    internalformat, width, height, imageSize);
+    }
+    if (real)
+        real(target, level, internalformat, width, height, border, imageSize, data);
+}
+
+// Titles choose how to load their art from GL_EXTENSIONS, so name the formats
+// decoded above as the Palm GPUs did. A string that changes (a new context)
+// gets a new copy; earlier copies stay valid, as GL promises for glGetString.
+EXPORT const unsigned char *glGetString(GLenum name)
+{
+    static const unsigned char *seen;
+    static const char *ours;
+    NEXT(gl.get_string, "glGetString");
+    const unsigned char *r = gl.get_string ? gl.get_string(name) : NULL;
+    if (name != GL_EXTENSIONS || !r)
+        return r;
+    if (r != seen) {
+        ours = texdecode_extensions((const char *)r);   // NULL: it has them already
+        seen = r;
+    }
+    return ours ? (const unsigned char *)ours : r;
 }

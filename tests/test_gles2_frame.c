@@ -314,6 +314,47 @@ static void bad_sizes_refused(void)
     CHECK(v == 0);
 }
 
+// An ATC texture, which Mesa refuses, is decoded and uploaded as RGBA: one
+// 4x4 block, alpha 0xff, colour 0 red (RGB555), every index 0.
+static void atc_texture_decoded(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    static const unsigned char blk[16] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                                           0x00, 0x7c, 0x1f, 0x00, 0, 0, 0, 0 };
+    GLuint tex, fb;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glCompressedTexImage2D(GL_TEXTURE_2D, 0, 0x8C93 /* ATC_RGBA_EXPLICIT_ALPHA_AMD */,
+                           4, 4, 0, sizeof(blk), blk);
+    CHECK(glGetError() == GL_NO_ERROR);
+    glGenFramebuffers(1, &fb);
+    glBindFramebuffer(GL_FRAMEBUFFER, fb);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    CHECK(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    unsigned char px[4] = { 0, 0, 0, 0 };
+    glReadPixels(2, 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK(is(px, 255, 0, 0));
+    // a format Mesa has goes to Mesa as it is: ETC1 is taken, and one of the
+    // wrong size gets Mesa's own answer
+    static const unsigned char etc1[8] = { 0 };
+    glCompressedTexImage2D(GL_TEXTURE_2D, 0, 0x8D64 /* ETC1_RGB8_OES */, 4, 4, 0, sizeof(etc1), etc1);
+    CHECK(glGetError() == GL_NO_ERROR);
+    glCompressedTexImage2D(GL_TEXTURE_2D, 0, 0x8D64, 4, 4, 0, sizeof(etc1) - 1, etc1);
+    CHECK(glGetError() == GL_INVALID_VALUE);
+}
+
+// GL_EXTENSIONS names the formats decoded, as the Palm GPUs did, once each.
+static void extensions_named(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    const char *e = (const char *)glGetString(GL_EXTENSIONS);
+    CHECK(e && strstr(e, "GL_IMG_texture_compression_pvrtc"));
+    CHECK(e && strstr(e, "GL_AMD_compressed_ATC_texture"));
+    CHECK(e && glGetString(GL_EXTENSIONS) == (const GLubyte *)e);   // the same copy
+    const char *v = (const char *)glGetString(GL_VERSION);
+    CHECK(v && strncmp(v, "OpenGL ES", 9) == 0 && !strstr(v, "_texture"));  // others untouched
+}
+
 static int run(const char *name, void (*fn)(void))
 {
     fflush(stdout);
@@ -335,6 +376,8 @@ int main(void)
     bad += run("a title's vertex array object kept", vertex_array_kept);
     bad += run("nothing changes before begin", inert);
     bad += run("bad sizes refused", bad_sizes_refused);
+    bad += run("an ATC texture decoded", atc_texture_decoded);
+    bad += run("decoded formats named in GL_EXTENSIONS", extensions_named);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
 }
