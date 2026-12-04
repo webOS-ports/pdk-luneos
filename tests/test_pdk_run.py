@@ -78,28 +78,38 @@ class LaunchArgs(unittest.TestCase):
 
 class Launch(unittest.TestCase):
     """A whole launch, on the qemu path this host takes, with a qemu-arm that
-    prints the arguments it would have given the title."""
+    prints the arguments it would have given the title, then PDK_DEVICES."""
+
+    APP = "app"
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="pdkrun-", dir=os.path.join(HERE, ".."))
-        self.app = os.path.join(self.tmp, "app")
+        self.app = os.path.join(self.tmp, self.APP)
         os.makedirs(os.path.join(self.tmp, "sysroot"))
         os.makedirs(self.app)
         open(os.path.join(self.app, "game"), "w").close()
         qemu = os.path.join(self.tmp, "qemu-arm")
         with open(qemu, "w") as f:
-            f.write('#!/bin/sh\nfor a in "$@"; do printf "[%s]\\n" "$a"; done\n')
+            f.write('#!/bin/sh\nfor a in "$@"; do printf "[%s]\\n" "$a"; done\n'
+                    'printf "devices=%s\\n" "$PDK_DEVICES"\n')
         os.chmod(qemu, 0o755)
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def game_args(self, shell, *args):
+    def launch(self, shell, *args):
         env = dict(os.environ, PDK_PREFIX=self.tmp)
+        env.pop("PDK_DEVICES", None)
         r = subprocess.run(shell + [PDK_RUN, self.app, "game", *args], env=env,
                            capture_output=True, text=True, timeout=30, check=True)
-        lines = r.stdout.splitlines()
-        return lines[lines.index("[" + os.path.join(self.app, "game") + "]") + 1:]
+        return r.stdout.splitlines()
+
+    def game_args(self, shell, *args):
+        lines = self.launch(shell, *args)
+        return lines[lines.index("[" + os.path.join(self.app, "game") + "]") + 1:-1]
+
+    def devices(self):
+        return {sh[0]: self.launch(sh)[-1] for sh in SHELLS}
 
     def check(self, args, want):
         self.assertTrue(SHELLS)
@@ -115,6 +125,27 @@ class Launch(unittest.TestCase):
 
     def test_several_arguments_untouched(self):
         self.check(['{"event":"launch"}', "-v"], ['[{"event":"launch"}]', "[-v]"])
+
+
+class PreTitle(Launch):
+    """A title on the list of Pre titles without a metadata.json."""
+
+    APP = "com.shortwaystudios.hypnotoad"
+
+    def test_listed_title_is_a_pre_title(self):
+        self.assertEqual(set(self.devices().values()), {"devices=101"})
+
+    def test_metadata_wins(self):
+        with open(os.path.join(self.app, "metadata.json"), "w") as f:
+            f.write('{"version":1,"devices":[101, 701]}')
+        self.assertEqual(set(self.devices().values()), {"devices=101,701"})
+
+
+class UnlistedTitle(Launch):
+    APP = "com.shortwaystudios.hypnotoad2"
+
+    def test_unlisted_title_gets_no_device(self):
+        self.assertEqual(set(self.devices().values()), {"devices="})
 
 
 if __name__ == "__main__":

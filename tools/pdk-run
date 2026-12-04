@@ -214,6 +214,19 @@ export PDK_APP_DIR="$APPDIR"
 if [ -z "$PDK_DEVICES" ] && [ -f "$APPDIR/metadata.json" ]; then
     PDK_DEVICES=$(tr -d ' \n' < "$APPDIR/metadata.json" | sed -n 's/.*"devices":\[\([0-9,]*\)\].*/\1/p')
 fi
+# Titles without that file that were made for the Pre: they ask for the
+# native screen (0x0) and draw a 320x480 layout into whatever they get, one
+# corner of the BraX3's panel. Each checked on the BraX3 to fill the panel
+# when given the Pre's screen.
+if [ -z "$PDK_DEVICES" ]; then
+    case "${APPDIR%/}" in
+    */com.eclecticdesignstudio.hoops | */com.natenai.app.artofglow | \
+    */com.natenai.app.glowhockeyfree | */com.fallentreegames.quell | \
+    */com.dynaptic.lopan | */com.shortwaystudios.hypnotoad | \
+    */de.draegerit.app.saberultimate | */com.simplefun.officebasketball)
+        PDK_DEVICES=101 ;;
+    esac
+fi
 export PDK_DEVICES
 
 # Without that file, Rovio's titles name the screen they were made for in the
