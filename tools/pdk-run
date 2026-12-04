@@ -411,6 +411,12 @@ case "$NATIVE_OK" in
         GLES2FRAME=
         [ -f "$SYSROOT/usr/lib/libgles2frame.so" ] && GLES2FRAME="$SYSROOT/usr/lib/libgles2frame.so"
         PRELOAD="$VFPVEC${VFPVEC:+${GLES2FRAME:+:}}$GLES2FRAME"
+        # libtitlefix makes one-word fixes to the few titles whose own code
+        # fails on any device (Action Racing 3D), after checking that the
+        # binary is the very build each was worked out for; in any other title
+        # it does nothing.
+        [ -f "$SYSROOT/usr/lib/libtitlefix.so" ] && \
+            PRELOAD="$PRELOAD${PRELOAD:+:}$SYSROOT/usr/lib/libtitlefix.so"
         PRELOAD="$PRELOAD${PRELOAD:+${PDK_PRELOAD:+:}}$PDK_PRELOAD"
         [ -n "$PRELOAD" ] && export LD_PRELOAD="$PRELOAD"
         # Exec the game itself where its own interpreter, /lib/ld-linux.so.3,

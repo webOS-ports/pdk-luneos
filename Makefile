@@ -34,7 +34,7 @@ HOSTCC  ?= clang
 HOSTCFLAGS := -O2 -Wall -static
 
 ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
-               $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so
+               $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so $(OUT)/libtitlefix.so
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -88,6 +88,10 @@ $(OUT)/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libgles2frame.so -o $@ \
 	    src/gles2_frame.c src/present_geom.c src/texdecode.c -ldl
 
+# --- one-word fixes to single titles' own code, preloaded by pdk-run --------
+$(OUT)/libtitlefix.so: src/titlefix.c src/titlefix.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libtitlefix.so -o $@ src/titlefix.c
+
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -funwind-tables -shared -o $@ $< -ldl
@@ -118,6 +122,7 @@ install: $(ARM_TARGETS)
 	install -m 0644 $(OUT)/libGLES_CM.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libvfpvec.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libgles2frame.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libtitlefix.so $(SYSROOT)/usr/lib/
 	ln -sf libSDL-1.2.so.0 $(SYSROOT)/usr/lib/libSDL.so
 	@echo "staged into $(SYSROOT)/usr/lib"
 
@@ -129,7 +134,7 @@ VERSION ?= $(shell git -C $(TOP) describe --always --dirty 2>/dev/null || echo u
 EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
 DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
 DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so \
-             libgles2frame.so
+             libgles2frame.so libtitlefix.so
 
 dist: $(DIST)
 
@@ -149,7 +154,8 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
-      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl
+      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
+      $(OUT)/test_titlefix
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
@@ -158,6 +164,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_pmlog_lock
 	$(OUT)/test_vfpvec
 	$(OUT)/test_libpdl
+	$(OUT)/test_titlefix
 	@if [ -n "$(YOCTO_X86)" ]; then $(MAKE) --no-print-directory test-gles-present; \
 	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
 	@if pkg-config --exists glesv2 egl; then $(MAKE) --no-print-directory test-gles2-frame; \
@@ -207,6 +214,9 @@ $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/prese
 
 $(OUT)/test_palm_glattr: tests/test_palm_glattr.c src/palm_glattr.c src/palm_glattr.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_palm_glattr.c src/palm_glattr.c
+
+$(OUT)/test_titlefix: tests/test_titlefix.c src/titlefix.c src/titlefix.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_titlefix.c src/titlefix.c
 
 $(OUT)/test_texdecode: tests/test_texdecode.c src/texdecode.c src/texdecode.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_texdecode.c src/texdecode.c
