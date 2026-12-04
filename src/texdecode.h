@@ -13,6 +13,8 @@
 #define TEX_ATC_RGBA_INTERPOLATED_ALPHA 0x87EEu // GL_ATC_RGBA_INTERPOLATED_ALPHA_AMD
 #define TEX_PVRTC_RGB_4BPP             0x8C00u  // GL_COMPRESSED_RGB_PVRTC_4BPPV1_IMG
 #define TEX_PVRTC_RGBA_4BPP            0x8C02u  // GL_COMPRESSED_RGBA_PVRTC_4BPPV1_IMG
+#define TEX_PVRTC_RGB_2BPP             0x8C01u  // GL_COMPRESSED_RGB_PVRTC_2BPPV1_IMG
+#define TEX_PVRTC_RGBA_2BPP            0x8C03u  // GL_COMPRESSED_RGBA_PVRTC_2BPPV1_IMG
 
 // Whether texdecode_rgba() decodes this format.
 int texdecode_supported(uint32_t format);
