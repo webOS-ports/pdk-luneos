@@ -6,11 +6,61 @@
 # Installed apps call this from their pdk-launch wrapper. Everything the games
 # need that differs from a normal native app is set here.
 
+# sam hands a title its launch parameters as one JSON argument, with its own
+# bookkeeping added: {"event":"launch","displayAffinity":0,"appId":...,
+# "reason":...,"nid":...,"@system_native_app":true}. Titles read that argument
+# as their own: Flight Control quits on "Invalid cmd line option", aghd takes it
+# for its language folder. Drop sam's keys; if nothing is left, the title gets
+# no argument. Only members of the outer object are dropped: the scan below
+# skips strings and counts brackets, so a title's own nested "event" stays.
+# Anything that is not an object is passed as it came.
+launch_args() {
+    printf '%s' "$1" | awk -v drop=' event displayAffinity appId reason nid @system_native_app ' '
+    { s = s (NR > 1 ? "\n" : "") $0 }
+    END {
+        n = length(s); i = 1
+        while (i <= n && substr(s, i, 1) ~ /[ \t\n\r]/) i++
+        e = n
+        while (e >= i && substr(s, e, 1) ~ /[ \t\n\r]/) e--
+        if (substr(s, i, 1) != "{" || substr(s, e, 1) != "}") { print s; exit }
+        # split the members of the outer object at its own commas
+        depth = 0; str = 0; esc = 0; m = 0; cur = ""
+        for (j = i + 1; j < e; j++) {
+            c = substr(s, j, 1)
+            if (str) {
+                if (esc) esc = 0; else if (c == "\\") esc = 1; else if (c == "\"") str = 0
+            } else if (c == "\"") str = 1
+            else if (c == "{" || c == "[") depth++
+            else if (c == "}" || c == "]") depth--
+            else if (c == "," && depth == 0) { mem[++m] = cur; cur = ""; continue }
+            cur = cur c
+        }
+        if (cur ~ /[^ \t\n\r]/) mem[++m] = cur
+        out = ""
+        for (k = 1; k <= m; k++) {
+            key = mem[k]
+            sub(/^[ \t\n\r]*"/, "", key)
+            sub(/".*/, "", key)
+            if (index(drop, " " key " ")) continue
+            t = mem[k]
+            sub(/^[ \t\n\r]+/, "", t); sub(/[ \t\n\r]+$/, "", t)
+            out = out (out == "" ? "" : ",") t
+        }
+        if (out != "") print "{" out "}"
+    }'
+}
+if [ "$1" = --launch-args ]; then launch_args "$2"; exit 0; fi
+
 PDK=${PDK_PREFIX:-/opt/pdk}
 SYSROOT=${PDK_SYSROOT:-$PDK/sysroot}
 APPDIR="$1"
 BIN="$2"
 shift 2 2>/dev/null || true   # anything left is for the game itself
+if [ $# = 1 ]; then
+    args=$(launch_args "$1")
+    if [ -n "$args" ]; then set -- "$args"; else set --; fi
+    unset args
+fi
 
 [ -n "$APPDIR" ] && [ -n "$BIN" ] || { echo "usage: pdk-run <appdir> <binary>" >&2; exit 2; }
 

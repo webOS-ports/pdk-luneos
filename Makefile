@@ -152,6 +152,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
+	python3 -I tests/test_pdk_run.py
 
 $(OUT)/test_vfpvec: tests/test_vfpvec.c src/vfpvec.c src/vfpvec.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -ffp-contract=off -fno-math-errno -o $@ tests/test_vfpvec.c src/vfpvec.c -lm

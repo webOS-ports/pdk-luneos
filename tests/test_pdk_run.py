@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Host tests for the launch-argument filter in tools/pdk-run.
+
+sam passes a title its launch parameters as one JSON argument with its own
+keys added; pdk-run drops those keys and passes nothing when nothing is left.
+`pdk-run --launch-args <json>` prints what the title would get. Each case runs
+under every POSIX shell found here (the device runs BusyBox sh).
+
+    python3 -I tests/test_pdk_run.py
+"""
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PDK_RUN = os.path.join(HERE, "..", "tools", "pdk-run")
+
+SHELLS = [s for s in (["dash"], ["bash", "--posix"], ["busybox", "sh"]) if shutil.which(s[0])]
+
+SAM = ('"event":"launch","displayAffinity":0,"appId":"com.namconetworks.fc.en",'
+       '"reason":"com.webos.lunasend-25374","nid":"com.namconetworks.fc.en",'
+       '"@system_native_app":true')
+
+
+def launch_args(shell, arg):
+    r = subprocess.run(shell + [PDK_RUN, "--launch-args", arg],
+                       capture_output=True, text=True, timeout=30, check=True)
+    return r.stdout
+
+
+class LaunchArgs(unittest.TestCase):
+    def check(self, arg, want):
+        self.assertTrue(SHELLS)
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(launch_args(sh, arg), want)
+
+    def test_sam_keys_only_gives_nothing(self):
+        self.check("{" + SAM + "}", "")
+
+    def test_spaced_sam_keys_give_nothing(self):
+        self.check('{ "event" : "launch", "displayAffinity" : 0, "@system_native_app" : true }', "")
+
+    def test_own_params_kept_after(self):
+        self.check("{" + SAM + ',"target":"level3"}', '{"target":"level3"}\n')
+
+    def test_own_params_kept_before(self):
+        self.check('{"target":"level3",' + SAM + "}", '{"target":"level3"}\n')
+
+    def test_own_params_kept_between(self):
+        self.check('{"event":"launch","a":1,"nid":"x","b":{"c":[1,2]},"reason":"r"}',
+                   '{"a":1,"b":{"c":[1,2]}}\n')
+
+    def test_nested_keys_of_the_same_name_kept(self):
+        self.check('{"event":"launch","x":{"event":"mine"}}', '{"x":{"event":"mine"}}\n')
+
+    def test_nested_object_with_several_members_kept(self):
+        self.check('{"x":{"a":1,"event":"mine"},"event":"launch"}', '{"x":{"a":1,"event":"mine"}}\n')
+
+    def test_escaped_quote_and_comma_in_a_string_kept(self):
+        self.check(r'{"a":"x\",","event":"launch"}', r'{"a":"x\","}' + "\n")
+
+    def test_brackets_in_a_string_kept(self):
+        self.check('{"a":"{[","event":"launch","b":"]}"}', '{"a":"{[","b":"]}"}\n')
+
+    def test_key_named_in_a_value_kept(self):
+        self.check('{"note":"event","event":"launch"}', '{"note":"event"}\n')
+
+    def test_not_json_passed_as_is(self):
+        self.check("-level", "-level\n")
+
+    def test_empty_object_gives_nothing(self):
+        self.check("{}", "")
+
+
+class Launch(unittest.TestCase):
+    """A whole launch, on the qemu path this host takes, with a qemu-arm that
+    prints the arguments it would have given the title."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="pdkrun-", dir=os.path.join(HERE, ".."))
+        self.app = os.path.join(self.tmp, "app")
+        os.makedirs(os.path.join(self.tmp, "sysroot"))
+        os.makedirs(self.app)
+        open(os.path.join(self.app, "game"), "w").close()
+        qemu = os.path.join(self.tmp, "qemu-arm")
+        with open(qemu, "w") as f:
+            f.write('#!/bin/sh\nfor a in "$@"; do printf "[%s]\\n" "$a"; done\n')
+        os.chmod(qemu, 0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def game_args(self, shell, *args):
+        env = dict(os.environ, PDK_PREFIX=self.tmp)
+        r = subprocess.run(shell + [PDK_RUN, self.app, "game", *args], env=env,
+                           capture_output=True, text=True, timeout=30, check=True)
+        lines = r.stdout.splitlines()
+        return lines[lines.index("[" + os.path.join(self.app, "game") + "]") + 1:]
+
+    def check(self, args, want):
+        self.assertTrue(SHELLS)
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.game_args(sh, *args), want)
+
+    def test_sam_launch_gives_no_argument(self):
+        self.check(["{" + SAM + "}"], [])
+
+    def test_own_params_reach_the_title(self):
+        self.check(["{" + SAM + ',"target":"x y"}'], ['[{"target":"x y"}]'])
+
+    def test_several_arguments_untouched(self):
+        self.check(['{"event":"launch"}', "-v"], ['[{"event":"launch"}]', "[-v]"])
+
+
+if __name__ == "__main__":
+    unittest.main()
