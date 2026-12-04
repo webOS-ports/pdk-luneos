@@ -169,6 +169,21 @@ class FieldrunnersTitle(TouchPadTitle):
     APP = "com.subatomicstudios.fieldrunners"
 
 
+class SparkleLiteTitle(PreTitle):
+    """The last on that list, whose name begins with another's."""
+
+    APP = "com.10tons.app.sparkle-lite"
+
+
+class SparkleHdTitle(Launch):
+    """Sparkle HD, not on that list though its name begins like those on it."""
+
+    APP = "com.10tons.sparklehd"
+
+    def test_not_a_pre_title(self):
+        self.assertEqual(set(self.devices().values()), {"devices="})
+
+
 class OverstatedTitle(Launch):
     """A title whose metadata.json lists more screens than it draws for."""
 
