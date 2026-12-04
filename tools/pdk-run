@@ -312,7 +312,15 @@ case "$NATIVE_OK" in
         # 22.3 libEGL_mesa instead and quietly put us back on llvmpipe.
         [ -z "$__EGL_VENDOR_LIBRARY_DIRS" ] && [ -d "$SYSROOT/usr/share/glvnd/egl_vendor.d" ] && \
             export __EGL_VENDOR_LIBRARY_DIRS="$SYSROOT/usr/share/glvnd/egl_vendor.d"
-        [ -n "$PDK_PRELOAD" ] && export LD_PRELOAD="$PDK_PRELOAD"
+        # ARMv8 cores run 32-bit code without VFP short vectors, and say nothing:
+        # the vector matrix routines of Gameloft's titles each compute one element
+        # in four, and Asphalt 5 draws nothing. libvfpvec runs those routines in
+        # software, and only where the CPU dropped short vectors (see vfpvec.h).
+        VFPVEC=
+        [ -f "$SYSROOT/usr/lib/libvfpvec.so" ] && [ "$PDK_VFPVEC" != 0 ] && \
+            VFPVEC="$SYSROOT/usr/lib/libvfpvec.so"
+        PRELOAD="$VFPVEC${VFPVEC:+${PDK_PRELOAD:+:}}$PDK_PRELOAD"
+        [ -n "$PRELOAD" ] && export LD_PRELOAD="$PRELOAD"
         # Exec the game itself where its own interpreter, /lib/ld-linux.so.3,
         # is this loader. Run as "loader ./game", /proc/self/exe is the loader,
         # and engines that find their data from it look beside the loader:

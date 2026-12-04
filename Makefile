@@ -33,7 +33,8 @@ ARMCFLAGS := -O2 -fPIC -Wall -Wextra -Wno-unused-parameter
 HOSTCC  ?= clang
 HOSTCFLAGS := -O2 -Wall -static
 
-ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so
+ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
+               $(OUT)/libvfpvec.so
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -72,6 +73,13 @@ $(OUT)/libGLES_CM.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h src/pr
 $(OUT)/libSDL_cinema.so: src/sdl_cinema_stub.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL_cinema.so -o $@ $< -pthread
 
+# --- VFP short vectors, for titles whose CPU dropped them -----------------
+# Preloaded by pdk-run. -ffp-contract=off: VMLA rounds twice, as emulated;
+# -fno-math-errno: the square root must not touch errno in a signal handler.
+$(OUT)/libvfpvec.so: src/vfpvec_preload.c src/vfpvec.c src/vfpvec.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -ffp-contract=off -fno-math-errno -shared -Wl,-soname,libvfpvec.so \
+	    -o $@ src/vfpvec_preload.c src/vfpvec.c -lm
+
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -funwind-tables -shared -o $@ $< -ldl
@@ -100,6 +108,7 @@ install: $(ARM_TARGETS)
 	install -m 0644 $(OUT)/libSDL-1.2.so.0 $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libSDL_cinema.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libGLES_CM.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libvfpvec.so $(SYSROOT)/usr/lib/
 	ln -sf libSDL-1.2.so.0 $(SYSROOT)/usr/lib/libSDL.so
 	@echo "staged into $(SYSROOT)/usr/lib"
 
@@ -110,7 +119,7 @@ install: $(ARM_TARGETS)
 VERSION ?= $(shell git -C $(TOP) describe --always --dirty 2>/dev/null || echo unknown)
 EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
 DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
-DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so
+DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so
 
 dist: $(DIST)
 
@@ -130,15 +139,37 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
-      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock
+      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
 	$(OUT)/test_palm_glattr
 	$(OUT)/test_sdl_shim
 	$(OUT)/test_pmlog_lock
+	$(OUT)/test_vfpvec
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
+
+$(OUT)/test_vfpvec: tests/test_vfpvec.c src/vfpvec.c src/vfpvec.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -ffp-contract=off -fno-math-errno -o $@ tests/test_vfpvec.c src/vfpvec.c -lm
+
+# ARM tests of libvfpvec under qemu-arm: against QEMU's own short vectors
+# (cortex-a8), and the whole SIGILL path on its Cortex-A15, which traps a
+# vector instruction (an ARMv7 kernel would emulate it; qemu-user does not).
+# No QEMU model drops short vectors silently as ARMv8 cores do: run
+# "vfpvec_qemu matmul" on such a device, with and without the preload.
+$(OUT)/vfpvec_qemu: tests/vfpvec_qemu.c src/vfpvec.c src/vfpvec.h | $(OUT)
+	$(ARMCC) -O2 -Wall -Wextra -ffp-contract=off -fno-math-errno -o $@ tests/vfpvec_qemu.c src/vfpvec.c -lm
+
+QEMU_RUN = $(QEMU_ARM) -L $(SYSROOT) -E LD_LIBRARY_PATH=/lib/$(TRIPLE):/usr/lib/$(TRIPLE):/lib:/usr/lib
+
+qemu-test: $(OUT)/vfpvec_qemu $(OUT)/libvfpvec.so
+	$(QEMU_RUN) -cpu cortex-a8 $(OUT)/vfpvec_qemu diff
+	$(QEMU_RUN) -cpu cortex-a8 $(OUT)/vfpvec_qemu matmul
+	$(QEMU_RUN) -cpu cortex-a8 -E LD_PRELOAD=$(abspath $(OUT))/libvfpvec.so $(OUT)/vfpvec_qemu matmul
+	! $(QEMU_RUN) -cpu cortex-a15 $(OUT)/vfpvec_qemu matmul 2>/dev/null
+	$(QEMU_RUN) -cpu cortex-a15 -E LD_PRELOAD=$(abspath $(OUT))/libvfpvec.so -E PDK_VFPVEC=1 \
+	    -E PDK_VFPVEC_DEBUG=1 $(OUT)/vfpvec_qemu matmul
 
 $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_present_geom.c src/present_geom.c
