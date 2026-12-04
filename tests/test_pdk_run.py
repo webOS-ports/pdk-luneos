@@ -170,9 +170,15 @@ class FieldrunnersTitle(TouchPadTitle):
 
 
 class SparkleLiteTitle(PreTitle):
-    """The last on that list, whose name begins with another's."""
+    """Another on that list, whose name begins with another's."""
 
     APP = "com.10tons.app.sparkle-lite"
+
+
+class PianoTitle(PreTitle):
+    """The last on that list, which opens no window on another screen."""
+
+    APP = "com.godarderik.piano"
 
 
 class SparkleHdTitle(Launch):
