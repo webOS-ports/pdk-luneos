@@ -37,6 +37,8 @@ void stub_reset(void);
 extern unsigned char stub_event[64];
 extern int stub_event_pending;
 int SDL_PollEvent(void *event);
+int SDL_PeepEvents(void *events, int numevents, int action, uint32_t mask);
+extern int stub_peep_size;
 extern int stub_mouse_x, stub_mouse_y;
 extern unsigned stub_mouse_buttons;
 extern int pdkshim_mode_w, pdkshim_mode_h, pdkshim_mode_gl;
@@ -1021,6 +1023,42 @@ static void software_touch_mapped(void)
     CHECK(SDL_GetMouseState(&x, &y) == 1 && x == 200 && y == 400);
 }
 
+// Touches taken in a batch land in the frame too, each event in its slot
+// (PCSX ReARMed reads its input with SDL_PeepEvents).
+static void peeped_touch_mapped(void)
+{
+    CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    stub_mouse_x = 100;
+    stub_mouse_y = 200;
+    stub_mouse_buttons = 1;
+    const int size = (int)(sizeof(void *) == 8 ? 24 : 20);
+    stub_peep_size = size;
+    unsigned char evs[3 * 24];
+    memset(evs, 0xee, sizeof evs);
+    queue_event(5, 255, 9, 9);
+    stub_event_pending = 2;
+    CHECK(SDL_PeepEvents(evs, 3, 2, 0xffffffffu) == 2);
+    for (int i = 0; i < 2; i++) {
+        const unsigned char *ev = evs + i * size;
+        CHECK(ev[0] == 5 && ev[1] == 0);
+        CHECK((ev[4] | ev[5] << 8) == 200 && (ev[6] | ev[7] << 8) == 400);
+    }
+    CHECK(evs[2 * size] == 0xee);                       // the third slot untouched
+    queue_event(5, 255, 9, 9);
+    CHECK(SDL_PeepEvents(evs, 1, 1, 0xffffffffu) == 1);  // a peek too
+    CHECK((evs[4] | evs[5] << 8) == 200 && evs[1] == 0);
+    queue_event(2, 3, 9, 9);                             // not a mouse event: as it was
+    CHECK(SDL_PeepEvents(evs, 1, 2, 0xffffffffu) == 1 && evs[1] == 3 && (evs[4] | evs[5] << 8) == 9);
+    queue_event(5, 255, 9, 9);
+    memset(evs, 0xee, sizeof evs);
+    evs[0] = 5;
+    evs[4] = 9;
+    CHECK(SDL_PeepEvents(evs, 1, 0, 0xffffffffu) == 1);  // added: the title's own, left alone
+    CHECK(evs[0] == 5 && evs[1] == 0xee && evs[4] == 9 && evs[5] == 0xee);
+    stub_event_pending = 0;
+    stub_peep_size = 20;
+}
+
 // An upright mode, a landscape window and PDK_SW_NO_FRAME keep sdl12-compat's
 // own screen, as do GL titles and PDK_NO_GLES.
 static void software_frame_only_when_turned(void)
@@ -1073,15 +1111,72 @@ static void software_frame_declined(void)
 }
 
 // A new mode-set lets the last screen go, framed or not.
+// A screen given out stays a surface after new modes (PCSX ReARMed clears its
+// menu through the screen of its first mode, after a GL one); the oldest of
+// more than four goes.
 static void software_screen_let_go(void)
 {
-    CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    screen_surface *first = turned_software_screen(1024, 768, 16, 0);
+    CHECK(first != NULL);
     CHECK(stub_surfaces_made == 1 && stub_surfaces_freed == 0);
     CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
-    CHECK(stub_surfaces_made == 2 && stub_surfaces_freed == 1);
-    CHECK(turned_software_screen(320, 480, 16, 0) != NULL);
-    CHECK(stub_surfaces_freed == 2);
+    CHECK(stub_surfaces_made == 2 && stub_surfaces_freed == 0);
+    CHECK(turned_software_screen(320, 480, 16, 0) != NULL);    // not turned: none of ours
+    CHECK(stub_surfaces_freed == 0);
     CHECK(SDL_GetVideoSurface() == stub_video_surface);
+    CHECK(first && first->w == 1024 && first->h == 768 && first->pixels != NULL);
+    for (int i = 0; i < 3; i++)
+        CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    CHECK(stub_surfaces_made == 5 && stub_surfaces_freed == 0);   // four kept, one in use
+    CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    CHECK(stub_surfaces_made == 6 && stub_surfaces_freed == 1);   // the first let go
+}
+
+// A flip of the screen given out for an earlier mode is a flip of the screen
+// now: a swap after a GL mode (PCSX ReARMed's menu), as on Palm's SDL, where
+// the screen stayed one surface. The GL screen itself is flipped by SDL.
+static void kept_screen_flips_the_current_one(void)
+{
+    stub_reset();
+    screen_surface *first = turned_software_screen(640, 480, 32, 0);
+    CHECK(first != NULL);
+    void *gl = SDL_SetVideoMode(640, 480, 16, SDL_OPENGL);
+    CHECK(gl != NULL && gl != (void *)first);
+    const int swaps = stub_swaps, flips = stub_flips, updates = stub_updates;
+    CHECK(SDL_Flip((struct SDL_Surface *)first) == 0);
+    CHECK(stub_swaps == swaps + 1 && stub_flips == flips);
+    SDL_UpdateRect((struct SDL_Surface *)first, 0, 0, 0, 0);
+    CHECK(stub_swaps == swaps + 2 && stub_updates == updates);
+    CHECK(SDL_Flip(gl) == 0);
+    CHECK(stub_flips == flips + 1 && stub_swaps == swaps + 2);
+}
+
+// A screen drawn into after a GL mode (PCSX ReARMed's menu, once it has torn
+// its GL probe down without a mode-set) gets its software mode again, with
+// that surface the screen, and what it drew reaches the frame.
+static void kept_screen_drawn_gets_its_mode(void)
+{
+    stub_reset();
+    screen_surface *first = turned_software_screen(640, 480, 16, 0);
+    CHECK(first != NULL && first->pixels != NULL);
+    CHECK(SDL_SetVideoMode(640, 480, 16, SDL_OPENGL) != NULL);
+    CHECK(stub_mode_flags & SDL_OPENGL);
+    ((uint16_t *)first->pixels)[0] = 0xF800;           // red, top left
+    const int uploads = gl2_uploads, calls = stub_mode_calls;
+    CHECK(SDL_Flip((struct SDL_Surface *)first) == 0);
+    CHECK(stub_mode_calls == calls + 1);                // its mode again
+    CHECK(gl2_uploads == uploads + 1);                  // and its pixels shown
+    CHECK(SDL_GetVideoSurface() == (void *)first);
+    CHECK(first->w == 640 && first->h == 480 && first->pixels != NULL);
+    CHECK(SDL_Flip((struct SDL_Surface *)first) == 0);  // the screen now: no mode-set
+    CHECK(stub_mode_calls == calls + 1 && gl2_uploads == uploads + 2);
+    // a GL title's own frame, nothing drawn into the old screen: only a swap
+    stub_reset();
+    screen_surface *again = turned_software_screen(640, 480, 16, 0);
+    CHECK(SDL_SetVideoMode(640, 480, 16, SDL_OPENGL) != NULL);
+    const int calls2 = stub_mode_calls, swaps = stub_swaps;
+    CHECK(SDL_Flip((struct SDL_Surface *)again) == 0);
+    CHECK(stub_mode_calls == calls2 && stub_swaps == swaps + 1);
 }
 
 static int run(const char *name, void (*test)(void))
@@ -1153,7 +1248,12 @@ int main(void)
     failed += run("a frame only for a landscape screen on an upright card",
                   software_frame_only_when_turned);
     failed += run("a declined frame leaves the title upright", software_frame_declined);
-    failed += run("a new mode lets the last screen go", software_screen_let_go);
+    failed += run("a screen stays a surface after new modes", software_screen_let_go);
+    failed += run("a flip of an earlier screen is a flip of the screen now",
+                  kept_screen_flips_the_current_one);
+    failed += run("a screen drawn after a GL mode gets its mode again",
+                  kept_screen_drawn_gets_its_mode);
+    failed += run("touches taken in a batch are mapped", peeped_touch_mapped);
     failed += run("a flip from another thread is drawn", software_flip_from_another_thread);
     failed += run("a flip while another thread has the context is not", software_flip_while_context_held);
     failed += run("a new mode-set takes the context back first", software_mode_set_takes_the_context_back);

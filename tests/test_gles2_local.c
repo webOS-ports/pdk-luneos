@@ -20,6 +20,7 @@
 int pdk_gl2_begin(int w, int h);
 void pdk_gl2_present(void);
 int pdk_gl2_upload(const void *rgba, int w, int h);
+const unsigned char *glGetString(unsigned name);
 
 #define CARD_W 64
 #define CARD_H 128
@@ -90,6 +91,12 @@ int main(void)
     eglTerminate(dpy);
     eglReleaseThread();
     dlclose(gles);
+    // SDL unloads its libGLESv2 at a new mode; what the frame took from it
+    // must still be there (PCSX ReARMed called glGetString into nothing)
+    void *still = dlopen("libGLESv2.so.2", RTLD_LAZY | RTLD_NOLOAD);
+    CHECK(still != NULL);
+    if (still) dlclose(still);
+    CHECK(glGetString(0x1F00 /* VENDOR */) == NULL);    // no context now: and no fault
     printf("%s a frame without libGLESv2 in the global scope\n", failures ? "FAIL" : "ok  ");
     printf(failures ? "1 failed\n" : "all passed\n");
     return failures ? 1 : 0;

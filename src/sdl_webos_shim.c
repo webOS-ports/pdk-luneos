@@ -72,8 +72,10 @@ typedef SDL_Surface *(*setvideomode_fn)(int, int, int, uint32_t);
 // defined further down; used by SDL_SetVideoMode to resolve "native resolution"
 int SDL_WebOsHookGetDisplayRect(int *x, int *y, int *w, int *h);
 
-// defined at the end; a software title's frame is put on the card through it
+// defined further down; a software title's frame is put on the card through the
+// first, and a screen drawn after a GL mode gets its mode again through the second
 void SDL_GL_SwapBuffers(void);
+SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags);
 
 // defined with the mouse handling further down; used by the event wrappers to put
 // event coordinates back into the game's own space
@@ -436,10 +438,53 @@ static int sw_frame_wanted(int w, int h, int sw, int sh)
            !getenv("PDK_NO_GLES") && !getenv("PDK_GL_NO_ROTATE");
 }
 
+// A screen given out stays a valid surface after a new mode, as Palm's SDL
+// kept its screen: PCSX ReARMed keeps the surface of its first, software mode
+// through its GL probe (a second SetVideoMode) and clears its BIOS warning
+// menu through it; freed here, SDL_LockSurface read freed memory. The last
+// few are kept; past that the oldest goes.
+#define SW_KEPT 4
+struct sw_mode { int w, h, bpp; uint32_t flags; };
+struct sw_kept { SDL_Surface *s; struct sw_mode mode; uint32_t sum; };
+static struct sw_kept s_sw_kept[SW_KEPT];
+static struct sw_mode s_sw_mode;   // the mode s_sw was asked for with
+
+// what a screen holds, to tell whether a title drew into it after its mode
+static uint32_t sw_sum(const SDL_Surface *s)
+{
+    uint32_t h = 2166136261u;
+    const uint8_t *row = s->pixels;
+    const size_t n = (size_t)s->w * (s->format ? ((const SDL_PixelFormat *)s->format)->BytesPerPixel : 4u);
+    for (int y = 0; row && y < s->h; y++, row += s->pitch)
+        for (size_t x = 0; x < n; x++)
+            h = (h ^ row[x]) * 16777619u;
+    return h;
+}
+
+static void sw_retire(SDL_Surface *s)
+{
+    if (s_sw_kept[0].s)
+        SDL_FreeSurface(s_sw_kept[0].s);
+    memmove(&s_sw_kept[0], &s_sw_kept[1], sizeof(s_sw_kept) - sizeof(s_sw_kept[0]));
+    s_sw_kept[SW_KEPT - 1] = (struct sw_kept){ s, s_sw_mode, sw_sum(s) };
+}
+
+static struct sw_kept *sw_kept(const SDL_Surface *s)
+{
+    for (int i = 0; s && i < SW_KEPT; i++)
+        if (s_sw_kept[i].s == s)
+            return &s_sw_kept[i];
+    return NULL;
+}
+
+// The screen of the mode set last, and whether it is a GL one.
+static SDL_Surface *s_screen;
+static int s_screen_gl;
+
 static void sw_release(void)
 {
     if (s_sw)
-        SDL_FreeSurface(s_sw);
+        sw_retire(s_sw);
     free(s_sw_rgba);
     s_sw = NULL;
     s_sw_rgba = NULL;
@@ -481,7 +526,9 @@ static void sw_present(void)
         memcpy(&upload, &sym, sizeof(upload));
     }
     const SDL_Surface *s = s_sw;
-    const SDL_PixelFormat *pf = s->format;
+    const SDL_PixelFormat *pf = s ? s->format : NULL;
+    if (!pf)
+        return;
     struct swframe_format f = {
         pf->BytesPerPixel, { pf->Rmask, pf->Gmask, pf->Bmask }, { pf->Rshift, pf->Gshift, pf->Bshift },
         NULL, 0
@@ -503,12 +550,55 @@ static void sw_present(void)
     sw_let_go();
 }
 
+// A flip of a screen given out for an earlier mode is a flip of the screen
+// now, as with Palm's SDL, where the screen stayed one surface through every
+// mode. PCSX ReARMed flips the screen of its first, software mode after
+// setting a GL one for its menu (gl_screen is another variable): nothing came
+// on the card. Returns 1 where it was such a screen.
+static int flip_kept(SDL_Surface *s)
+{
+    struct sw_kept *k = sw_kept(s);
+    if (!s || !k)
+        return 0;
+    if (!s_sw && s_screen_gl && sw_sum(s) != k->sum) {
+        // Drawn into since its mode, under a GL mode: the title went back to
+        // drawing in software without a mode-set (PCSX ReARMed after its GL
+        // probe, gl_destroy() setting none), where Palm's SDL had it the one
+        // screen. Its mode again, with this surface the screen.
+        const struct sw_mode m = k->mode;
+        (void)SDL_SetVideoMode(m.w, m.h, m.bpp, m.flags);
+        const SDL_PixelFormat *was = s->format, *now = s_sw ? s_sw->format : NULL;
+        if (was && now && s_sw->w == s->w && s_sw->h == s->h && was->BytesPerPixel == now->BytesPerPixel &&
+            was->Rmask == now->Rmask && was->Gmask == now->Gmask && was->Bmask == now->Bmask) {
+            k = sw_kept(s);       // the mode-set kept no screen: still where it was
+            if (k)
+                k->s = NULL;
+            SDL_FreeSurface(s_sw);
+            s_sw = s;
+            s_screen = s;
+            TRACE("a %dx%d screen drawn after a GL mode: its software mode again", s->w, s->h);
+        }
+    }
+    if (s_sw) {
+        sw_present();
+    } else if (s_screen_gl) {
+        SDL_GL_SwapBuffers();
+    } else if (s_screen) {
+        int (*real)(SDL_Surface *) = (int (*)(SDL_Surface *))dlsym(RTLD_NEXT, "SDL_Flip");
+        if (real)
+            (void)real(s_screen);
+    }
+    return 1;
+}
+
 int SDL_Flip(SDL_Surface *s)
 {
     if (s && s == s_sw) {
         sw_present();
         return 0;
     }
+    if (flip_kept(s))
+        return 0;
     int (*real)(SDL_Surface *) = (int (*)(SDL_Surface *))dlsym(RTLD_NEXT, "SDL_Flip");
     return real ? real(s) : -1;
 }
@@ -519,6 +609,8 @@ void SDL_UpdateRect(SDL_Surface *s, int32_t x, int32_t y, uint32_t w, uint32_t h
         sw_present();
         return;
     }
+    if (flip_kept(s))
+        return;
     void (*real)(SDL_Surface *, int32_t, int32_t, uint32_t, uint32_t) =
         (void (*)(SDL_Surface *, int32_t, int32_t, uint32_t, uint32_t))dlsym(RTLD_NEXT, "SDL_UpdateRect");
     if (real)
@@ -531,6 +623,8 @@ void SDL_UpdateRects(SDL_Surface *s, int n, void *rects)
         sw_present();
         return;
     }
+    if (flip_kept(s))
+        return;
     void (*real)(SDL_Surface *, int, void *) =
         (void (*)(SDL_Surface *, int, void *))dlsym(RTLD_NEXT, "SDL_UpdateRects");
     if (real)
@@ -755,6 +849,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
             return s;
         }
         s_sw = screen;
+        s_sw_mode = (struct sw_mode){ orig_w, orig_h, orig_bpp, orig_flags };
         s_sw_missed = 0;
         if (sdl2_gl_found()) {
             s_sw_window = sdl2_gl.cur_window();
@@ -771,6 +866,8 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         pdkshim_mode_h = asked_h;
         pdkshim_mode_gl = 1;     // its touches go through the frame
         cached = NULL;
+        s_screen = screen;
+        s_screen_gl = 0;
         TRACE("  -> drawing into its own %dx%d surface (%d bits), turned onto the card",
               asked_w, asked_h, screen->format ? ((SDL_PixelFormat *)screen->format)->BitsPerPixel : 0);
         return screen;
@@ -816,6 +913,8 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         pdkshim_mode_h = asked_h;
     }
     if (s) { cached = s; c_w = w; c_h = h; c_bpp = bpp; c_flags = flags; }
+    s_screen = s;
+    s_screen_gl = s && (flags & SDL_OPENGL);
 
     // Diagnostic only. Checked and ruled out as the cause of the FIFA/NFS SIGFPE:
     // sdl12-compat already reports a correct pitch for GL surfaces (pixels is NULL,
@@ -985,6 +1084,36 @@ int SDL_WaitEvent(void *event)
             return r;
         TRACE("dropping SDL_VIDEORESIZE (wait)");
     }
+}
+
+// SDL 1.2's SDL_Event: its largest members are the keyboard event (20 bytes)
+// and, with 64-bit pointers, the user event (24).
+struct sdl12_user_event { uint8_t type; int code; void *data1, *data2; };
+#define SDL12_EVENT_SIZE (sizeof(struct sdl12_user_event) > 20 ? sizeof(struct sdl12_user_event) : 20u)
+#define SDL12_PEEKEVENT 1
+#define SDL12_GETEVENT  2
+
+// Events taken in a batch, as SDL_PollEvent's are one at a time: PCSX
+// ReARMed (libpicofe) reads its input with SDL_PeepEvents, and its menu's
+// touch buttons took no tap.
+int SDL_PeepEvents(void *events, int numevents, int action, uint32_t mask)
+{
+    typedef int (*peep_fn)(void *, int, int, uint32_t);
+    static peep_fn real;
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_PeepEvents");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    if (!real)
+        return -1;
+    const int r = real(events, numevents, action, mask);
+    if (events && (action == SDL12_PEEKEVENT || action == SDL12_GETEVENT))
+        for (int i = 0; i < r && i < numevents; i++) {
+            unsigned char *ev = (unsigned char *)events + (size_t)i * SDL12_EVENT_SIZE;
+            fix_event_coords(ev);
+            trace_event(ev, "PeepEvents");
+        }
+    return r;
 }
 
 // An event filter sees each event as it is queued, before SDL_PollEvent can fix

@@ -58,9 +58,9 @@ $(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_l
 # The stock sdl12-compat has soname libSDL-1.2.so.0, which we want to own, so it
 # is renamed to libSDL12compat.so.0 (done by mk-sysroot.sh) and chained to here.
 $(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c src/present_geom.c src/present_geom.h src/palm_glattr.c src/palm_glattr.h \
-                        src/accel.c src/accel.h src/swframe.c src/swframe.h | $(OUT)
+                        src/accel.c src/accel.h src/swframe.c src/swframe.h src/hugepages.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c \
-	    src/accel.c src/swframe.c -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl -pthread
+	    src/accel.c src/swframe.c src/hugepages.c -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl -pthread
 
 # --- minimal EGL/GLES2 probe (no SDL involved) ----------------------------
 $(OUT)/egltest: src/egltest.c | $(OUT)
@@ -181,7 +181,7 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
-      $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe
+      $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
@@ -193,6 +193,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_titlefix
 	cd $(OUT) && ./test_accel
 	$(OUT)/test_swframe
+	$(OUT)/test_hugepages
 	@if [ -n "$(YOCTO_X86)" ]; then $(MAKE) --no-print-directory test-gles-present; \
 	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
 	@if pkg-config --exists glesv2 egl; then $(MAKE) --no-print-directory test-gles2-frame; \
@@ -384,6 +385,19 @@ $(OUT)/pdltest/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src
 $(OUT)/pdltest/libifaddrsstub.so: tests/ifaddrs_stub.c
 	mkdir -p $(OUT)/pdltest
 	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -o $@ tests/ifaddrs_stub.c
+
+# The huge page fallback of the SDL shim, alone, with a kernel that has none.
+$(OUT)/hugetest/libhugepages.so: src/hugepages.c
+	mkdir -p $(OUT)/hugetest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libhugepages.so -o $@ src/hugepages.c -ldl
+
+$(OUT)/hugetest/libmmapstub.so: tests/mmap_stub.c
+	mkdir -p $(OUT)/hugetest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libmmapstub.so -o $@ tests/mmap_stub.c -ldl
+
+$(OUT)/test_hugepages: tests/test_hugepages.c $(OUT)/hugetest/libhugepages.so $(OUT)/hugetest/libmmapstub.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_hugepages.c $(OUT)/hugetest/libhugepages.so \
+	    $(OUT)/hugetest/libmmapstub.so -ldl -Wl,-rpath,'$$ORIGIN/hugetest'
 
 $(OUT)/test_libpdl: tests/test_libpdl.c $(OUT)/pdltest/libpdl.so $(OUT)/pdltest/libifaddrsstub.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_libpdl.c $(OUT)/pdltest/libpdl.so \

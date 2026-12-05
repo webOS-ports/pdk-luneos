@@ -153,6 +153,31 @@ static int next_event(void *event)
 int SDL_PollEvent(void *event) { return next_event(event); }
 int SDL_WaitEvent(void *event) { return next_event(event); }
 
+// SDL 1.2's batch call, as sdl12-compat has it: SDL_GETEVENT/PEEKEVENT hand
+// out the pending event, copied into each slot of the given size
+// (stub_peep_size, SDL 1.2's SDL_Event), as many times as are pending;
+// SDL_ADDEVENT takes them all.
+int stub_peep_size = 20;
+int SDL_PeepEvents(void *events, int numevents, int action, unsigned mask);
+int SDL_PeepEvents(void *events, int numevents, int action, unsigned mask)
+{
+    (void)mask;
+    if (action == 0)                // SDL_ADDEVENT: all of them queued
+        return numevents;
+    if (action != 1 && action != 2)
+        return 0;
+    int n = 0;
+    while (n < numevents && stub_event_pending) {
+        memcpy((unsigned char *)events + (size_t)n * (size_t)stub_peep_size, stub_event, (size_t)stub_peep_size);
+        if (action == 2)
+            stub_event_pending--;
+        n++;
+        if (action == 1)
+            break;
+    }
+    return n;
+}
+
 // SDL2's (and sdl12-compat's) pointer: window pixels and buttons.
 int stub_mouse_x, stub_mouse_y;
 unsigned stub_mouse_buttons;

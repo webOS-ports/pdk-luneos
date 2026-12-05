@@ -17,8 +17,20 @@
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <ucontext.h>
+#include <fcntl.h>
 
 #define MAXFRAMES 24
+
+// CRASHCATCH_MAPS=1: the process's mappings too, to place a pc or lr that
+// dladdr cannot (code of a library already unloaded, or not code at all).
+// Read in the constructor: getenv is not safe in a signal handler.
+static int dump_maps;
+
+// CRASHCATCH_STACK=1: the words above the faulting sp that dladdr places in a
+// loaded object, most of them return addresses: the callers backtrace() cannot
+// reach from a signal frame without unwind tables.
+static int scan_stack;
+#define STACK_WORDS 512
 
 static void write_str(const char *s)
 {
@@ -31,6 +43,39 @@ static void write_hex(const char *label, unsigned long v)
     char buf[64];
     snprintf(buf, sizeof(buf), "%s0x%08lx\n", label, v);
     write_str(buf);
+}
+
+// which object holds address a, as "label path + offset" (registers are read
+// on arm only)
+__attribute__((unused)) static void write_where(const char *label, unsigned long a)
+{
+    char buf[256];
+    Dl_info di;
+    if (dladdr((void *)a, &di) && di.dli_fname) {
+        snprintf(buf, sizeof(buf), "%s%s + 0x%lx\n", label, di.dli_fname,
+                 (unsigned long)((char *)a - (char *)di.dli_fbase));
+        write_str(buf);
+        if (di.dli_sname) {
+            snprintf(buf, sizeof(buf), "symbol : %s\n", di.dli_sname);
+            write_str(buf);
+        }
+    }
+}
+
+// /proc/self/maps copied to stderr with open, read and write only
+static void write_maps(void)
+{
+    const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    write_str("\n--- maps ---\n");
+    char chunk[512];
+    ssize_t n;
+    while ((n = read(fd, chunk, sizeof(chunk))) > 0) {
+        ssize_t r = write(STDERR_FILENO, chunk, (size_t)n);
+        (void)r;
+    }
+    close(fd);
 }
 
 static const char *signame(int sig)
@@ -64,16 +109,26 @@ static void handler(int sig, siginfo_t *info, void *ucv)
         write_hex("r0     : ", (unsigned long)uc->uc_mcontext.arm_r0);
         write_hex("r1     : ", (unsigned long)uc->uc_mcontext.arm_r1);
 
-        // which object owns the faulting pc?
-        Dl_info di;
-        if (dladdr((void *)uc->uc_mcontext.arm_pc, &di) && di.dli_fname) {
-            snprintf(buf, sizeof(buf), "in     : %s + 0x%lx\n", di.dli_fname,
-                     (unsigned long)((char *)uc->uc_mcontext.arm_pc - (char *)di.dli_fbase));
+        // which objects own the faulting pc and the return address?
+        write_where("in     : ", (unsigned long)uc->uc_mcontext.arm_pc);
+        write_where("lr in  : ", (unsigned long)uc->uc_mcontext.arm_lr);
+    }
+#endif
+
+#if defined(__arm__)
+    if (scan_stack && ucv) {
+        const ucontext_t *uc = (const ucontext_t *)ucv;
+        const unsigned long *sp = (const unsigned long *)uc->uc_mcontext.arm_sp;
+        write_str("\n--- stack words in code ---\n");
+        for (int i = 0; i < STACK_WORDS; i++) {
+            Dl_info di;
+            const unsigned long w = sp[i];
+            if (w < 0x10000 || !dladdr((void *)w, &di) || !di.dli_fname)
+                continue;
+            snprintf(buf, sizeof(buf), "sp+%-4d 0x%08lx  %s + 0x%lx%s%s\n", i * 4, w, di.dli_fname,
+                     (unsigned long)((const char *)w - (const char *)di.dli_fbase),
+                     di.dli_sname ? "  " : "", di.dli_sname ? di.dli_sname : "");
             write_str(buf);
-            if (di.dli_sname) {
-                snprintf(buf, sizeof(buf), "symbol : %s\n", di.dli_sname);
-                write_str(buf);
-            }
         }
     }
 #endif
@@ -94,6 +149,8 @@ static void handler(int sig, siginfo_t *info, void *ucv)
         }
         write_str(buf);
     }
+    if (dump_maps)
+        write_maps();
     write_str("============================================\n");
 
     _exit(128 + sig);
@@ -114,6 +171,8 @@ static void install(void)
     sigaction(SIGILL,  &sa, NULL);
     sigaction(SIGABRT, &sa, NULL);
 
+    dump_maps = getenv("CRASHCATCH_MAPS") != NULL;
+    scan_stack = getenv("CRASHCATCH_STACK") != NULL;
     if (getenv("CRASHCATCH_QUIET") == NULL)
         write_str("[crashcatch] fault handlers installed\n");
 }

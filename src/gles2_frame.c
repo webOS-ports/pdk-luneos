@@ -94,14 +94,17 @@ static int verbose(void)
 // The library's own entry point, looked up without loading it: SDL opens
 // libEGL, and libGLESv2 for a title that never links it (one that draws into
 // a software surface, whose frame the SDL shim keeps here), for itself, out of
-// the global scope.
+// the global scope. Where it is found it stays loaded (RTLD_NODELETE), as the
+// frame keeps what it found: SDL unloads its libGLESv2 when a title sets a
+// new mode, and PCSX ReARMed, going from a software mode to a GLES 1 one,
+// called glGetString into code no longer there.
 static void *own(const char *lib_name, const char *name)
 {
     void *p = NULL;
-    void *lib = dlopen(lib_name, RTLD_LAZY | RTLD_NOLOAD);
+    void *lib = dlopen(lib_name, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE);
     if (lib) {
         p = dlsym(lib, name);
-        dlclose(lib);    // only the reference just taken: SDL keeps its own
+        dlclose(lib);    // the reference just taken; the library itself stays
     }
     return p;
 }
