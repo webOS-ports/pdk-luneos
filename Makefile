@@ -310,7 +310,7 @@ $(OUT)/test_palm_glattr: tests/test_palm_glattr.c src/palm_glattr.c src/palm_gla
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_palm_glattr.c src/palm_glattr.c
 
 $(OUT)/test_titlefix: tests/test_titlefix.c src/titlefix.c src/titlefix.h | $(OUT)
-	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_titlefix.c src/titlefix.c
+	$(HOSTCC) -O1 -g -Wall -Wextra -DTITLEFIX_NO_MALLOC -o $@ tests/test_titlefix.c src/titlefix.c
 
 $(OUT)/test_texdecode: tests/test_texdecode.c src/texdecode.c src/texdecode.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_texdecode.c src/texdecode.c

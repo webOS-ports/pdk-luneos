@@ -1,5 +1,6 @@
 // Fixes for single titles whose own code fails on any device, one instruction
-// word each, made when the title starts. pdk-run preloads this library into
+// word each, made when the title starts; and zeroed mallocs for the titles
+// that count on them (see s_zero_heap). pdk-run preloads this library into
 // the titles that have one (see the table below); in any other it does nothing.
 //
 // A fix is made only when every check passes: the binary has the name in the
@@ -37,6 +38,47 @@ static const struct titlefix s_table[] = {
         "music progress during the first crossfade (ldr r0, [r5, #0x20])",
     },
 };
+
+// Titles that read memory from malloc before writing it, and found zeros on
+// their TouchPad, where the heap was still fresh at that point. Dungeon Hunter:
+// ObjectManager's constructor (GameAlloc, that is malloc, of 108 bytes) leaves
+// its object array and count unset and flushes them at once; given a chunk
+// freed by the libraries that came before it, the count was not 0 and the
+// array NULL: SIGSEGV at 0x2d2cc in ObjectManager::Flush. Their mallocs are
+// given zeroed, as calloc's, from the start of main on; any other title's
+// are malloc's own.
+static const char *const s_zero_heap[] = {
+    "dungeonhunter",
+};
+
+static int s_zeroed;
+
+int titlefix_zero_heap(const char *exe)
+{
+    for (size_t i = 0; i < sizeof(s_zero_heap) / sizeof(s_zero_heap[0]); i++)
+        if (strcmp(exe, s_zero_heap[i]) == 0)
+            return 1;
+    return 0;
+}
+
+void titlefix_zero_malloc(int on)
+{
+    __atomic_store_n(&s_zeroed, on, __ATOMIC_RELAXED);
+}
+
+void *__libc_malloc(size_t n);
+void *__libc_calloc(size_t count, size_t n);
+
+void *titlefix_malloc(size_t n)
+{
+    return __atomic_load_n(&s_zeroed, __ATOMIC_RELAXED) ? __libc_calloc(1, n) : __libc_malloc(n);
+}
+
+// The host tests leave malloc to the sanitizer or valgrind that runs them,
+// and call titlefix_malloc.
+#ifndef TITLEFIX_NO_MALLOC
+__attribute__((visibility("default"), alias("titlefix_malloc"))) void *malloc(size_t n);
+#endif
 
 static int debug(void)
 {
@@ -164,4 +206,9 @@ static void titlefix_init(void)
     titlefix_apply(s_table, n, exe, m.base, m.segs, m.nsegs);
     if (strcmp(name, exe) != 0)
         titlefix_apply(s_table, n, name, m.base, m.segs, m.nsegs);
+    if (titlefix_zero_heap(exe) || titlefix_zero_heap(name)) {
+        titlefix_zero_malloc(1);
+        if (debug())
+            fprintf(stderr, "[titlefix] %s: mallocs zeroed\n", name);
+    }
 }

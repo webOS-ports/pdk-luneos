@@ -183,6 +183,65 @@ static void basenames(void)
     CHECK(strcmp(titlefix_basename("/a/"), "") == 0);
 }
 
+void __libc_free(void *p);
+void *__libc_malloc(size_t n);
+
+// Only the listed binaries, by their exact name.
+static void zero_heap_titles(void)
+{
+    CHECK(titlefix_zero_heap("dungeonhunter"));
+    CHECK(!titlefix_zero_heap("DungeonHunter"));
+    CHECK(!titlefix_zero_heap("dungeonhunter2"));
+    CHECK(!titlefix_zero_heap("ActionRacing3D"));
+    CHECK(!titlefix_zero_heap(""));
+}
+
+static int all(const unsigned char *p, size_t n, unsigned char v)
+{
+    for (size_t i = 0; i < n; i++)
+        if (p[i] != v)
+            return 0;
+    return 1;
+}
+
+// A chunk dirtied and freed comes back zeroed once they are on; while off,
+// it is malloc's own, as dirty as malloc gives it (where malloc gives a
+// freed chunk back at once, which valgrind's does not).
+static void zeroed_mallocs(void)
+{
+    enum { N = 256 };
+    unsigned char *p = __libc_malloc(N);
+    CHECK(p != NULL);
+    if (!p)
+        return;
+    memset(p, 0xab, N);
+    __libc_free(p);
+    unsigned char *q = __libc_malloc(N);
+    const int reused = q == p && all(q + 32, N - 32, 0xab);
+    if (q)
+        memset(q, 0xab, N);
+    __libc_free(q);
+
+    titlefix_zero_malloc(0);
+    unsigned char *off = titlefix_malloc(N);
+    CHECK(off != NULL);
+    if (reused)
+        CHECK(off && all(off + 32, N - 32, 0xab));
+    if (off)
+        memset(off, 0xab, N);
+    __libc_free(off);
+
+    titlefix_zero_malloc(1);
+    unsigned char *on = titlefix_malloc(N);
+    CHECK(on != NULL && all(on, N, 0));
+    __libc_free(on);
+    unsigned char *big = titlefix_malloc(1u << 20);     // a mapping of its own
+    CHECK(big != NULL && all(big, 1u << 20, 0));
+    __libc_free(big);
+    titlefix_zero_malloc(0);
+    printf("  (malloc gives a freed chunk back at once: %s)\n", reused ? "yes" : "no");
+}
+
 static int run(const char *name, void (*fn)(void))
 {
     const int before = failures;
@@ -201,6 +260,8 @@ int main(void)
     bad += run("bad entries refused", bad_entries_refused);
     bad += run("only the matching entry made", only_the_matching_entry);
     bad += run("binary names", basenames);
+    bad += run("zeroed mallocs for the listed titles only", zero_heap_titles);
+    bad += run("zeroed mallocs are zeroed, others malloc's own", zeroed_mallocs);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad != 0;
 }

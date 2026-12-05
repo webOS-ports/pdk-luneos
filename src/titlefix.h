@@ -1,4 +1,5 @@
-// One-word fixes to single titles' own code; see titlefix.c.
+// One-word fixes to single titles' own code, and zeroed mallocs for the
+// titles that count on them; see titlefix.c.
 #ifndef TITLEFIX_H
 #define TITLEFIX_H
 
@@ -35,5 +36,11 @@ int titlefix_match(const struct titlefix *f, const char *exe, uintptr_t base,
 int titlefix_write(uintptr_t addr, uint32_t value);
 int titlefix_apply(const struct titlefix *table, size_t n, const char *exe, uintptr_t base,
                    const struct titlefix_seg *segs, size_t nsegs);
+
+// Whether a binary of that name gets zeroed mallocs; turn them on or off; and
+// malloc as the title gets it.
+int titlefix_zero_heap(const char *exe);
+void titlefix_zero_malloc(int on);
+void *titlefix_malloc(size_t n);
 
 #endif
