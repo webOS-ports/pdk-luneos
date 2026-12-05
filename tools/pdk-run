@@ -259,6 +259,29 @@ if [ -z "$PDK_DEVICES" ]; then
         PDK_DEVICES=701 ;;
     esac
 fi
+# apkenv titles: Android games, each packaged for the TouchPad with an apkenv
+# of its own (http://thp.io/2012/apkenv/) as the main binary and the game under
+# android/. apkenv lays out the TouchPad's landscape 1024x768, turning a
+# portrait game into it, and maps touches the same way; given that screen it
+# does all of it as it did there, and the frame turns the screen onto the
+# card. Its Unity games run on a Mono that, without System V semaphores (this
+# kernel has none), retries semget() for ever: MONO_DISABLE_SHM keeps it from
+# trying. And it takes GL through dlopen() and dlsym, which never finds the
+# frame's wrappers: glfwd/ holds a libGLESv2.so and a libGLESv1_CM.so that
+# are libgles2frame and libGLES_CM in front of the real ones. SDL2 likewise
+# takes EGL from a libEGL of its own, past apkenv's eglCreateContext, which
+# records the game's context to share it with the threads the game loads
+# textures on (Cut the Rope's loader waited for one for ever): it is pointed
+# at glfwd/libEGL_title.so, whose eglCreateContext is the process's.
+APKENV=
+if [ "$BINNAME" = apkenv ] && [ -d "$APPDIR/android" ]; then
+    APKENV=1
+    [ -z "$PDK_DEVICES" ] && [ -z "$PDK_ART_SCREEN" ] && PDK_DEVICES=701
+    export MONO_DISABLE_SHM="${MONO_DISABLE_SHM:-1}"
+    LIBPATH="/usr/lib/glfwd:$LIBPATH"
+    [ -z "$SDL_VIDEO_EGL_DRIVER" ] && [ -f "$SYSROOT/usr/lib/glfwd/libEGL_title.so" ] && \
+        export SDL_VIDEO_EGL_DRIVER="$SYSROOT/usr/lib/glfwd/libEGL_title.so"
+fi
 export PDK_DEVICES
 
 # Without that file, Rovio's titles name the screen they were made for in the
@@ -401,6 +424,7 @@ case "$NATIVE_OK" in
                  "$SYSROOT/usr/lib/pulseaudio"; do
             [ -d "$d" ] && SYSLIBS="$SYSLIBS:$d"
         done
+        [ -n "$APKENV" ] && [ -d "$SYSROOT/usr/lib/glfwd" ] && SYSLIBS="$SYSROOT/usr/lib/glfwd:$SYSLIBS"
         export LD_LIBRARY_PATH="$SYSLIBS:$APPDIR:$APPDIR/$BINDIR"
         # Same story for Mesa: its DRI driver directory and glvnd's EGL vendor
         # directory are compiled in as absolute paths, so natively they resolve
@@ -445,10 +469,17 @@ case "$NATIVE_OK" in
         # either way. A binary without its executable bit (most packages leave
         # it off) can only be run through the loader, as before.
         INTERP=$(readlink -f /lib/ld-linux.so.3 2>/dev/null)
+        # An apkenv title runs with the 32-bit personality, under which the
+        # kernel describes the CPU as the 32-bit ARM it runs (as on the
+        # TouchPad): Unity's Mono reads /proc/cpuinfo for "thumb" before
+        # calling into Thumb code, and RoboCop stopped on "Assertion at
+        # mini-arm.c:2614, condition 'thumb_supported' not met".
+        PERSONA=
+        [ -n "$APKENV" ] && command -v linux32 >/dev/null 2>&1 && PERSONA=linux32
         if [ -x "./$BINNAME" ] && [ -n "$INTERP" ] && [ "$INTERP" = "$(readlink -f "$LOADER")" ]; then
-            exec "$ARGV0" "$@"
+            exec ${PERSONA:+"$PERSONA"} "$ARGV0" "$@"
         fi
-        exec "$LOADER" --library-path "$LD_LIBRARY_PATH" "$ARGV0" "$@"
+        exec ${PERSONA:+"$PERSONA"} "$LOADER" --library-path "$LD_LIBRARY_PATH" "$ARGV0" "$@"
     fi
     echo "pdk-run: no loader in $SYSROOT, falling back to emulation" >&2
     ;;

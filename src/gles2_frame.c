@@ -91,21 +91,36 @@ static int verbose(void)
     return v;
 }
 
+// The library's own entry point, looked up without loading it: SDL opens
+// libEGL, and libGLESv2 for a title that never links it (one that draws into
+// a software surface, whose frame the SDL shim keeps here), for itself, out of
+// the global scope.
+static void *own(const char *lib_name, const char *name)
+{
+    void *p = NULL;
+    void *lib = dlopen(lib_name, RTLD_LAZY | RTLD_NOLOAD);
+    if (lib) {
+        p = dlsym(lib, name);
+        dlclose(lib);    // only the reference just taken: SDL keeps its own
+    }
+    return p;
+}
+
 // libGLESv2's (or libEGL's) own entry points, past this library's wrappers.
-// Never RTLD_DEFAULT: that finds the wrappers below first. SDL opens libEGL
-// for itself, out of the global scope, so look there too, without loading it.
-// And libGLESv2 the same way for a title that never links it: one that draws
-// into a software surface, whose frame the SDL shim keeps here.
+// Never RTLD_DEFAULT: that finds the wrappers below first. GL from libGLESv2
+// itself where it is loaded, as past RTLD_NEXT there may be another library's
+// wrappers of the same names: our libGLES_CM's, in a title that links both GL
+// libraries and loads it first (apkenv), whose glViewport scaled the frame's
+// own present to the title's mode, into a corner of the card. EGL past
+// RTLD_NEXT, as before, then from libEGL.
 static void *next(const char *name)
 {
-    void *p = dlsym(RTLD_NEXT, name);
-    if (!p) {
-        void *lib = dlopen(name[0] == 'e' ? "libEGL.so.1" : "libGLESv2.so.2", RTLD_LAZY | RTLD_NOLOAD);
-        if (lib) {
-            p = dlsym(lib, name);
-            dlclose(lib);    // only the reference just taken: SDL keeps its own
-        }
-    }
+    const int egl = name[0] == 'e';
+    void *p = egl ? NULL : own("libGLESv2.so.2", name);
+    if (!p)
+        p = dlsym(RTLD_NEXT, name);
+    if (!p && egl)
+        p = own("libEGL.so.1", name);
     if (!p && verbose())
         fprintf(stderr, "[gles2-frame] no %s\n", name);
     return p;
@@ -119,8 +134,10 @@ static struct {
     unsigned (*query_surf)(void *, void *, GLint, GLint *);
     void (*bind_fb)(GLenum, GLuint);
     void (*gen_fb)(GLsizei, GLuint *);
+    GLboolean (*is_fb)(GLuint);
     void (*del_fb)(GLsizei, const GLuint *);
     void (*gen_rb)(GLsizei, GLuint *);
+    GLboolean (*is_rb)(GLuint);
     void (*del_rb)(GLsizei, const GLuint *);
     void (*bind_rb)(GLenum, GLuint);
     void (*rb_storage)(GLenum, GLenum, GLsizei, GLsizei);
@@ -140,6 +157,7 @@ static struct {
     void (*active_tex)(GLenum);
     void (*bind_tex)(GLenum, GLuint);
     void (*gen_tex)(GLsizei, GLuint *);
+    GLboolean (*is_tex)(GLuint);
     void (*del_tex)(GLsizei, const GLuint *);
     void (*tex_image)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
     void (*tex_parami)(GLenum, GLenum, GLint);
@@ -175,8 +193,10 @@ static int load_gl(void)
     NEXT(gl.query_surf, "eglQuerySurface");
     NEXT(gl.bind_fb, "glBindFramebuffer");
     NEXT(gl.gen_fb, "glGenFramebuffers");
+    NEXT(gl.is_fb, "glIsFramebuffer");
     NEXT(gl.del_fb, "glDeleteFramebuffers");
     NEXT(gl.gen_rb, "glGenRenderbuffers");
+    NEXT(gl.is_rb, "glIsRenderbuffer");
     NEXT(gl.del_rb, "glDeleteRenderbuffers");
     NEXT(gl.bind_rb, "glBindRenderbuffer");
     NEXT(gl.rb_storage, "glRenderbufferStorage");
@@ -196,6 +216,7 @@ static int load_gl(void)
     NEXT(gl.active_tex, "glActiveTexture");
     NEXT(gl.bind_tex, "glBindTexture");
     NEXT(gl.gen_tex, "glGenTextures");
+    NEXT(gl.is_tex, "glIsTexture");
     NEXT(gl.del_tex, "glDeleteTextures");
     NEXT(gl.tex_image, "glTexImage2D");
     NEXT(gl.tex_parami, "glTexParameteri");
@@ -252,6 +273,31 @@ static int off_dh;                // the drawable's height at the last present
 static int active_here(void)
 {
     return off_active && gl.cur_ctx && gl.cur_ctx() == off_ctx;
+}
+
+// The name each of the frame's objects takes in its namespace: the highest
+// there is (Mesa keeps ~0 for itself), not the lowest free one glGen* gives.
+// Some titles choose their texture names rather than generate them: Unity 4's
+// GLES 2 player (Temple Run 2) binds 1, 3, 7, 9 and on as it pleases, and made
+// 4x4 images of the frame's texture (1) and of apkenv's portrait texture, 3
+// only because the frame had taken 1; nothing it drew was seen. As the highest
+// name in use it also keeps glGen* searching from 1 (Mesa 22 otherwise carries
+// on above the highest name in use), so a title is given the names it would
+// have had without the frame. Generated as before where a GL will not create
+// an object on its first bind, as GLES does, or has the name in use.
+#define FRAME_NAME 0xFFFFFFFEu
+
+static GLuint frame_name(void (*bind)(GLenum, GLuint), GLenum target, GLboolean (*is)(GLuint),
+                         void (*gen)(GLsizei, GLuint *))
+{
+    GLuint name = FRAME_NAME;
+    if (is && !is(name)) {
+        bind(target, name);
+        if (is(name))
+            return name;
+    }
+    gen(1, &name);
+    return name;
 }
 
 static void off_release(void)
@@ -358,7 +404,7 @@ EXPORT int pdk_gl2_begin(int w, int h)
     }
     GLint saved_tex = 0, saved_rb = 0;
     gl.getiv(GL_TEXTURE_BINDING_2D, &saved_tex);
-    gl.gen_tex(1, &off_tex);
+    off_tex = frame_name(gl.bind_tex, GL_TEXTURE_2D, gl.is_tex, gl.gen_tex);
     gl.bind_tex(GL_TEXTURE_2D, off_tex);
     gl.tex_image(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     gl.tex_parami(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -369,12 +415,12 @@ EXPORT int pdk_gl2_begin(int w, int h)
 
     const int packed = version[10] >= '3' || has_extension("GL_OES_packed_depth_stencil");
     gl.getiv(0x8CA7 /* RENDERBUFFER_BINDING */, &saved_rb);
-    gl.gen_rb(1, &off_depth);
+    off_depth = frame_name(gl.bind_rb, GL_RENDERBUFFER, gl.is_rb, gl.gen_rb);
     gl.bind_rb(GL_RENDERBUFFER, off_depth);
     gl.rb_storage(GL_RENDERBUFFER, packed ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT16, w, h);
     gl.bind_rb(GL_RENDERBUFFER, (GLuint)saved_rb);
 
-    gl.gen_fb(1, &off_fb);
+    off_fb = frame_name(gl.bind_fb, GL_FRAMEBUFFER, gl.is_fb, gl.gen_fb);
     gl.bind_fb(GL_FRAMEBUFFER, off_fb);
     gl.fb_tex(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, off_tex, 0);
     gl.fb_rb(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, off_depth);

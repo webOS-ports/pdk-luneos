@@ -437,6 +437,46 @@ static void extensions_named(void)
     CHECK(v && strncmp(v, "OpenGL ES", 9) == 0 && !strstr(v, "_texture"));  // others untouched
 }
 
+// The frame takes none of the names a title is given or chooses for itself:
+// the title's glGen* start at 1, as with no frame, and a title that binds
+// texture names it never generated (Unity 4's GLES 2 player does) and makes
+// small images of them leaves the frame whole.
+static void titles_own_names(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    CHECK(pdk_gl2_begin(48, 32) == 1);
+    GLuint tex = 0, fb = 0, rb = 0;
+    glGenTextures(1, &tex);
+    glGenFramebuffers(1, &fb);
+    glGenRenderbuffers(1, &rb);
+    CHECK(tex == 1 && fb == 1 && rb == 1);
+    glDeleteTextures(1, &tex);
+    glDeleteFramebuffers(1, &fb);
+    glDeleteRenderbuffers(1, &rb);
+    static const unsigned char tiny[4 * 4 * 4];
+    for (GLuint name = 1; name <= 3; name++) {
+        glBindTexture(GL_TEXTURE_2D, name);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, tiny);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);       // the frame, all of it
+    fill(0, 0, 24, 16, 1.0f, 0.0f, 0.0f);       // as in turned()
+    fill(0, 16, 24, 16, 0.0f, 1.0f, 0.0f);
+    fill(24, 0, 24, 16, 0.0f, 0.0f, 1.0f);
+    fill(24, 16, 24, 16, 1.0f, 1.0f, 1.0f);
+    pdk_gl2_present();
+    unsigned char px[4];
+    card_pixel(16, 100, px);
+    CHECK(is(px, 255, 0, 0));
+    card_pixel(48, 100, px);
+    CHECK(is(px, 0, 255, 0));
+    card_pixel(16, 28, px);
+    CHECK(is(px, 0, 0, 255));
+    card_pixel(48, 28, px);
+    CHECK(is(px, 255, 255, 255));
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
 static int run(const char *name, void (*fn)(void))
 {
     fflush(stdout);
@@ -463,6 +503,7 @@ int main(void)
     bad += run("bad sizes refused", bad_sizes_refused);
     bad += run("an ATC texture decoded", atc_texture_decoded);
     bad += run("decoded formats named in GL_EXTENSIONS", extensions_named);
+    bad += run("a title's own texture names leave the frame whole", titles_own_names);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
 }

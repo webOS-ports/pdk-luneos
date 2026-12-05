@@ -34,7 +34,8 @@ HOSTCC  ?= clang
 HOSTCFLAGS := -O2 -Wall -static
 
 ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
-               $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so $(OUT)/libtitlefix.so
+               $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so $(OUT)/libtitlefix.so $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
+               $(OUT)/glfwd/libEGL_title.so
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -89,6 +90,26 @@ $(OUT)/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libgles2frame.so -o $@ \
 	    src/gles2_frame.c src/present_geom.c src/texdecode.c -ldl
 
+# A libGLESv2.so that is libgles2frame in front of the real one, and a
+# libGLESv1_CM.so that is libGLES_CM (which needs the real one), for titles
+# that dlsym GL on a handle of their own (see the source). Needed in that
+# order, so --no-as-needed: none is linked against for a symbol.
+$(OUT)/glfwd/libGLESv2.so: src/gl_forward.c $(OUT)/libgles2frame.so | $(OUT)
+	mkdir -p $(OUT)/glfwd
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libGLESv2.so -Wl,--no-as-needed -o $@ $< \
+	    $(OUT)/libgles2frame.so -L$(SYSROOT)/usr/lib -l:libGLESv2.so.2
+
+$(OUT)/glfwd/libGLESv1_CM.so: src/gl_forward.c $(OUT)/libGLES_CM.so | $(OUT)
+	mkdir -p $(OUT)/glfwd
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libGLESv1_CM.so -Wl,--no-as-needed -o $@ $< \
+	    $(OUT)/libGLES_CM.so
+
+# libEGL as SDL2 opens it for a title that wraps eglCreateContext (see the source).
+$(OUT)/glfwd/libEGL_title.so: src/egl_forward.c | $(OUT)
+	mkdir -p $(OUT)/glfwd
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libEGL_title.so -Wl,--no-as-needed -o $@ $< \
+	    -L$(SYSROOT)/usr/lib -l:libEGL.so.1 -ldl
+
 # --- one-word fixes to single titles' own code, preloaded by pdk-run --------
 $(OUT)/libtitlefix.so: src/titlefix.c src/titlefix.h | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libtitlefix.so -o $@ src/titlefix.c
@@ -124,6 +145,9 @@ install: $(ARM_TARGETS)
 	install -m 0644 $(OUT)/libvfpvec.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libgles2frame.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libtitlefix.so $(SYSROOT)/usr/lib/
+	install -d $(SYSROOT)/usr/lib/glfwd
+	install -m 0644 $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
+	    $(OUT)/glfwd/libEGL_title.so $(SYSROOT)/usr/lib/glfwd/
 	ln -sf libSDL-1.2.so.0 $(SYSROOT)/usr/lib/libSDL.so
 	@echo "staged into $(SYSROOT)/usr/lib"
 
@@ -135,14 +159,15 @@ VERSION ?= $(shell git -C $(TOP) describe --always --dirty 2>/dev/null || echo u
 EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
 DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
 DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so \
-             libgles2frame.so libtitlefix.so
+             libgles2frame.so libtitlefix.so glfwd/libGLESv2.so glfwd/libGLESv1_CM.so \
+             glfwd/libEGL_title.so
 
 dist: $(DIST)
 
 $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 	rm -rf $(OUT)/dist && mkdir -p $(OUT)/dist/sysroot/usr/lib
 	install -m 0755 tools/pdk-run $(OUT)/dist/pdk-run
-	for l in $(DIST_LIBS); do install -m 0644 $(OUT)/$$l $(OUT)/dist/sysroot/usr/lib/; done
+	for l in $(DIST_LIBS); do install -D -m 0644 $(OUT)/$$l $(OUT)/dist/sysroot/usr/lib/$$l; done
 	ln -s libSDL-1.2.so.0 $(OUT)/dist/sysroot/usr/lib/libSDL.so
 	ln -s libSDL-1.2.so.0 $(OUT)/dist/sysroot/usr/lib/libSDL-1.2.so
 	ln -s libpdl.so $(OUT)/dist/sysroot/usr/lib/libPDL.so
@@ -172,6 +197,8 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
 	@if pkg-config --exists glesv2 egl; then $(MAKE) --no-print-directory test-gles2-frame; \
 	 else echo "SKIP test_gles2_frame: needs the host's GLES 2 and EGL (pkg-config glesv2 egl)"; fi
+	@if pkg-config --exists glesv2 glesv1_cm egl; then $(MAKE) --no-print-directory test-gl-forward; \
+	 else echo "SKIP test_gl_forward: needs the host's GLES 2, GLES 1 and EGL (pkg-config)"; fi
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
 	python3 -I tests/test_pdk_run.py
@@ -194,9 +221,62 @@ $(OUT)/test_gles2_local: tests/test_gles2_local.c $(OUT)/gles2test/libgles2frame
 	    -Wl,--no-as-needed $(OUT)/gles2test/libgles2frame.so $$(pkg-config --libs egl) -ldl \
 	    -Wl,-rpath,$(abspath $(OUT)/gles2test)
 
-test-gles2-frame: $(OUT)/test_gles2_frame $(OUT)/test_gles2_local
+# And behind another library's wrappers of GL entry points (our libGLES_CM's).
+$(OUT)/gles2test/libglshadow.so: tests/gl_shadow_stub.c | $(OUT)
+	mkdir -p $(OUT)/gles2test
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -o $@ $< -ldl
+
+$(OUT)/test_gles2_shadowed: tests/test_gles2_shadowed.c $(OUT)/gles2test/libgles2frame.so \
+                            $(OUT)/gles2test/libglshadow.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_gles2_shadowed.c \
+	    -Wl,--no-as-needed $(OUT)/gles2test/libgles2frame.so $(OUT)/gles2test/libglshadow.so \
+	    $$(pkg-config --libs glesv2 egl) -Wl,-rpath,$(abspath $(OUT)/gles2test)
+
+# glfwd/'s libraries built for the host, against host builds of the frame
+# and the GLES 1 shim, with a process that has an eglCreateContext of its own
+# (as apkenv has) and one that has none.
+FWD := $(OUT)/fwdtest
+$(FWD)/libGLES_CM.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h \
+                      src/present_geom.c src/present_geom.h | $(OUT)
+	mkdir -p $(FWD)
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wl,-soname,libGLES_CM.so -o $@ \
+	    src/gles_oes_shim.c src/texdecode.c src/present_geom.c \
+	    -Wl,--no-as-needed $$(pkg-config --libs glesv1_cm egl) -ldl
+
+$(FWD)/glfwd/libGLESv2.so: src/gl_forward.c $(OUT)/gles2test/libgles2frame.so | $(OUT)
+	mkdir -p $(FWD)/glfwd
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wl,-soname,libGLESv2.so -Wl,--no-as-needed \
+	    -o $@ $< $(OUT)/gles2test/libgles2frame.so $$(pkg-config --libs glesv2)
+
+$(FWD)/glfwd/libGLESv1_CM.so: src/gl_forward.c $(FWD)/libGLES_CM.so | $(OUT)
+	mkdir -p $(FWD)/glfwd
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wl,-soname,libGLESv1_CM.so -Wl,--no-as-needed \
+	    -o $@ $< $(FWD)/libGLES_CM.so -Wl,-rpath,$(abspath $(FWD))
+
+$(FWD)/glfwd/libEGL_title.so: src/egl_forward.c | $(OUT)
+	mkdir -p $(FWD)/glfwd
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wl,-soname,libEGL_title.so -Wl,--no-as-needed \
+	    -o $@ $< $$(pkg-config --libs egl) -ldl
+
+FWD_LIBS := $(FWD)/glfwd/libEGL_title.so $(FWD)/glfwd/libGLESv2.so $(FWD)/glfwd/libGLESv1_CM.so
+FWD_RPATH := -Wl,-rpath,$(abspath $(FWD)):$(abspath $(OUT)/gles2test)
+
+$(FWD)/test_gl_forward_hook: tests/test_gl_forward.c $(FWD_LIBS)
+	$(HOSTCC) -O1 -g -Wall -Wextra -DOWN_HOOK -rdynamic -o $@ $< \
+	    -Wl,--no-as-needed $(OUT)/gles2test/libgles2frame.so $$(pkg-config --libs egl) -ldl $(FWD_RPATH)
+
+$(FWD)/test_gl_forward_plain: tests/test_gl_forward.c $(FWD_LIBS)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ $< \
+	    -Wl,--no-as-needed $(OUT)/gles2test/libgles2frame.so -ldl $(FWD_RPATH)
+
+test-gl-forward: $(FWD)/test_gl_forward_hook $(FWD)/test_gl_forward_plain
+	$(FWD)/test_gl_forward_hook $(FWD_LIBS)
+	$(FWD)/test_gl_forward_plain $(FWD_LIBS)
+
+test-gles2-frame: $(OUT)/test_gles2_frame $(OUT)/test_gles2_local $(OUT)/test_gles2_shadowed
 	$(OUT)/test_gles2_frame
 	$(OUT)/test_gles2_local
+	$(OUT)/test_gles2_shadowed
 
 $(OUT)/test_vfpvec: tests/test_vfpvec.c src/vfpvec.c src/vfpvec.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -ffp-contract=off -fno-math-errno -o $@ tests/test_vfpvec.c src/vfpvec.c -lm
@@ -335,4 +415,4 @@ test-gles-present: $(OUT)/test_gles_present
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all sysroot install clean run egl test dist test-gles-present
+.PHONY: all sysroot install clean run egl test dist test-gles-present test-gl-forward

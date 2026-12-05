@@ -275,5 +275,116 @@ class UnlistedTitle(Launch):
         self.assertEqual(set(self.devices().values()), {"devices=101,103,201,401,601,701"})
 
 
+class ApkenvTitle(Launch):
+    """An Android game packaged with apkenv: its main binary is apkenv, the
+    game is under android/."""
+
+    APP = "com.apkenv.tinydeathstar"
+    BIN = "apkenv"
+    ANDROID = True
+
+    def setUp(self):
+        super().setUp()
+        open(os.path.join(self.app, self.BIN), "w").close()
+        if self.ANDROID:
+            os.makedirs(os.path.join(self.app, "android"))
+        with open(os.path.join(self.tmp, "qemu-arm"), "a") as f:
+            f.write('printf "mono=%s\\n" "$MONO_DISABLE_SHM"\n'
+                    'printf "egl=%s\\n" "$SDL_VIDEO_EGL_DRIVER"\n')
+
+    def launch(self, shell, *args, devices=None):
+        lines = self.lines(shell, devices=devices, args=args)
+        return lines[:-2]                   # and the mono= and egl= lines
+
+    def game_args(self, shell, *args):
+        lines = self.launch(shell, *args)
+        return lines[lines.index("[" + os.path.join(self.app, self.BIN) + "]") + 1:-1]
+
+    def lines(self, shell, devices=None, env=None, args=()):
+        e = dict(os.environ, PDK_PREFIX=self.tmp)
+        for k in ("PDK_DEVICES", "MONO_DISABLE_SHM", "SDL_VIDEO_EGL_DRIVER"):
+            e.pop(k, None)
+        if devices is not None:
+            e["PDK_DEVICES"] = devices
+        e.update(env or {})
+        r = subprocess.run(shell + [PDK_RUN, self.app, self.BIN, *args], env=e,
+                           capture_output=True, text=True, timeout=30, check=True)
+        return r.stdout.splitlines()
+
+    def value(self, key, **kw):
+        out = {}
+        for sh in SHELLS:
+            lines = self.lines(sh, **kw)
+            out[sh[0]] = [ln for ln in lines if ln.startswith(key)]
+        return out
+
+    def same(self, key, want, **kw):
+        self.assertTrue(SHELLS)
+        self.assertEqual(self.value(key, **kw), {sh[0]: [want] for sh in SHELLS})
+
+    def test_touchpad_screen(self):
+        self.same("devices=", "devices=701")
+
+    def test_devices_win(self):
+        self.same("devices=", "devices=101", devices="101")
+
+    def test_mono_without_shared_memory(self):
+        self.same("mono=", "mono=1")
+
+    def test_mono_setting_wins(self):
+        self.same("mono=", "mono=0", env={"MONO_DISABLE_SHM": "0"})
+
+    def test_gl_forwarders_come_first(self):
+        self.same("[LD_LIBRARY_PATH=", "[LD_LIBRARY_PATH=/usr/lib/glfwd:/lib:/usr/lib:%s:%s/.]"
+                  % (self.app, self.app))
+
+    def test_no_egl_driver_without_the_library(self):
+        self.same("egl=", "egl=")
+
+    def test_egl_driver_where_installed(self):
+        d = os.path.join(self.tmp, "sysroot", "usr", "lib", "glfwd")
+        os.makedirs(d)
+        open(os.path.join(d, "libEGL_title.so"), "w").close()
+        self.same("egl=", "egl=" + os.path.join(d, "libEGL_title.so"))
+
+    def test_egl_setting_wins(self):
+        d = os.path.join(self.tmp, "sysroot", "usr", "lib", "glfwd")
+        os.makedirs(d)
+        open(os.path.join(d, "libEGL_title.so"), "w").close()
+        self.same("egl=", "egl=libEGL.so.1", env={"SDL_VIDEO_EGL_DRIVER": "libEGL.so.1"})
+
+
+class NotApkenvTitle(ApkenvTitle):
+    """A binary named apkenv with no game under android/: none of it."""
+
+    ANDROID = False
+
+    def test_touchpad_screen(self):
+        self.same("devices=", "devices=")
+
+    def test_mono_without_shared_memory(self):
+        self.same("mono=", "mono=")
+
+    def test_mono_setting_wins(self):
+        self.same("mono=", "mono=0", env={"MONO_DISABLE_SHM": "0"})
+
+    def test_gl_forwarders_come_first(self):
+        self.same("[LD_LIBRARY_PATH=", "[LD_LIBRARY_PATH=/lib:/usr/lib:%s:%s/.]" % (self.app, self.app))
+
+    def test_egl_driver_where_installed(self):
+        d = os.path.join(self.tmp, "sysroot", "usr", "lib", "glfwd")
+        os.makedirs(d)
+        open(os.path.join(d, "libEGL_title.so"), "w").close()
+        self.same("egl=", "egl=")
+
+
+class AndroidFolderTitle(NotApkenvTitle):
+    """A game under android/ run by a binary of another name: none of it."""
+
+    APP = "com.example.androidfolder"
+    BIN = "game2"
+    ANDROID = True
+
+
 if __name__ == "__main__":
     unittest.main()
