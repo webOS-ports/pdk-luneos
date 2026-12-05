@@ -6,6 +6,14 @@
 extern int stub_mouse_x, stub_mouse_y;
 extern unsigned stub_mouse_buttons;
 
+// sdl12-compat's GL function lookup: an address of its own for any name, so a
+// test can tell it from a shim's
+char stub_real_proc;
+void *SDL_GL_GetProcAddress(const char *name)
+{
+    return name ? &stub_real_proc : (void *)0;
+}
+
 // sdl12-compat's cursor state: what the shim passed on, and how often
 int stub_cursor_shown = 1, stub_cursor_calls;
 

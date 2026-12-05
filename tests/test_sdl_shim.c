@@ -38,6 +38,9 @@ extern int pdkshim_mode_w, pdkshim_mode_h, pdkshim_mode_gl;
 unsigned char SDL_GetMultiMouseState(int index, int *x, int *y);
 unsigned char SDL_GetMouseState(int *x, int *y);
 int SDL_ShowCursor(int toggle);
+void *SDL_GL_GetProcAddress(const char *proc);
+void *SDL_GLES_GetProcAddress(const char *proc);
+extern char stub_real_proc;
 extern int stub_cursor_shown, stub_cursor_calls;
 
 // Stands in for the GLES shim's mapping from window pixels into the frame a GL
@@ -338,6 +341,186 @@ static void gles2_frame_declined(void)
     CHECK(SDL_GetMouseState(&x, &y) == 1 && x == 100 && y == 322);  // GLES 1's mapping
 }
 
+// A stub of the test's own, by path: a sanitizer's dlopen does not search the
+// test's own RUNPATH.
+static void *load_stub(const char *rel, int mode)
+{
+    char path[4096];
+    const ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 64);
+    if (n <= 0)
+        return NULL;
+    path[n] = '\0';
+    char *slash = strrchr(path, '/');
+    if (!slash)
+        return NULL;
+    snprintf(slash, sizeof(path) - (size_t)(slash - path), "/shimtest/%s", rel);
+    return dlopen(path, mode);
+}
+
+// The GLES 2 frame's GL wrapper (libgles2frame's, here the test's own).
+void glBindFramebuffer(unsigned target, unsigned fb);
+void glBindFramebuffer(unsigned target, unsigned fb) { (void)target; (void)fb; }
+// and one the GLES 1 shim wraps too
+void glViewport(int x, int y, int w, int h);
+void glViewport(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+
+static int *local_int(void *h, const char *name)
+{
+    return h ? (int *)dlsym(h, name) : NULL;
+}
+
+// A GL mode-set before the title loads its GLES 1 shim: the frame is begun at
+// its next swap, once the shim is there, with what the title asked for.
+static void late_frame_begun(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    gl2_take = 0;
+    const surface_head *s = (const surface_head *)SDL_SetVideoMode(1024, 768, 16, SDL_OPENGL);
+    CHECK(s != NULL);
+    CHECK(gl2_w == 1024 && gl2_h == 768);           // GLES 2's asked, and declined
+    SDL_GL_SwapBuffers();                           // no shim yet: nothing to begin
+    void *gl1 = load_stub("gl1local/libGLES_CM.so", RTLD_NOW | RTLD_LOCAL);
+    CHECK(gl1 != NULL);
+    CHECK(dlsym(RTLD_DEFAULT, "pdk_gl_begin") == NULL);   // out of the global scope
+    int *calls = local_int(gl1, "stub_begin_calls"), *presents = local_int(gl1, "stub_present_calls");
+    CHECK(calls && *calls == 0);
+    SDL_GL_SwapBuffers();
+    CHECK(calls && *calls == 1);
+    CHECK(*local_int(gl1, "stub_begin_w") == 1024 && *local_int(gl1, "stub_begin_h") == 768);
+    CHECK(s && s->w == 1024 && s->h == 768);       // what it draws into now
+    CHECK(presents && *presents == 1);              // presented from that swap on
+    SDL_GL_SwapBuffers();
+    CHECK(calls && *calls == 1);                    // begun once
+    CHECK(presents && *presents == 2);
+    CHECK(gl2_presents == 0);
+    // and its touches mapped through it
+    stub_mouse_x = 10;
+    stub_mouse_y = 20;
+    stub_mouse_buttons = 1;
+    int x = -1, y = -1;
+    CHECK(SDL_GetMouseState(&x, &y) == 1 && x == 30 && y == 60);
+}
+
+static void video_mode_1024x768(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    CHECK(SDL_SetVideoMode(1024, 768, 16, SDL_OPENGL) != NULL);
+}
+
+// One that declines then is asked once only, and the title keeps the window.
+static void late_frame_declined(void)
+{
+    gl2_take = 0;
+    video_mode_1024x768();
+    void *gl1 = load_stub("gl1local/libGLES_CM.so", RTLD_NOW | RTLD_LOCAL);
+    int *take = local_int(gl1, "stub_begin_take"), *calls = local_int(gl1, "stub_begin_calls");
+    CHECK(take && calls);
+    if (!take || !calls)
+        return;
+    *take = 0;
+    SDL_GL_SwapBuffers();
+    CHECK(*calls == 1);
+    SDL_GL_SwapBuffers();
+    CHECK(*calls == 1);
+    int x = -1, y = -1;
+    stub_mouse_x = 10;
+    stub_mouse_y = 20;
+    (void)SDL_GetMouseState(&x, &y);
+    CHECK(x != 30);                                 // not mapped through it
+}
+
+// It is looked for at the first swaps only.
+static void late_frame_first_swaps_only(void)
+{
+    gl2_take = 0;
+    video_mode_1024x768();
+    for (int i = 0; i < 120; i++)
+        SDL_GL_SwapBuffers();
+    void *gl1 = load_stub("gl1local/libGLES_CM.so", RTLD_NOW | RTLD_LOCAL);
+    int *calls = local_int(gl1, "stub_begin_calls");
+    SDL_GL_SwapBuffers();
+    CHECK(calls && *calls == 0);
+}
+
+// Nor once GLES 2's frame has taken the title at its mode-set, even after one
+// that it declined.
+static void late_frame_not_after_gles2(void)
+{
+    gl2_take = 0;
+    video_mode_1024x768();
+    gl2_take = 1;
+    video_mode_1024x768();
+    void *gl1 = load_stub("gl1local/libGLES_CM.so", RTLD_NOW | RTLD_LOCAL);
+    int *calls = local_int(gl1, "stub_begin_calls");
+    SDL_GL_SwapBuffers();
+    CHECK(calls && *calls == 0);
+    CHECK(gl2_presents == 1);
+}
+
+// Loaded before the mode-set, out of the global scope, it is found there.
+static void local_gles1_found_at_mode_set(void)
+{
+    void *gl1 = load_stub("gl1local/libGLES_CM.so", RTLD_NOW | RTLD_LOCAL);
+    int *calls = local_int(gl1, "stub_begin_calls"), *presents = local_int(gl1, "stub_present_calls");
+    gl2_take = 1;
+    video_mode_1024x768();
+    CHECK(calls && *calls == 1);
+    CHECK(gl2_w == 0);                              // GLES 2's not asked
+    SDL_GL_SwapBuffers();
+    CHECK(calls && *calls == 1);
+    CHECK(presents && *presents == 1);
+    CHECK(gl2_presents == 0);
+}
+
+// One found at the mode-set that declines is not asked again at a swap.
+static void local_gles1_declining_at_mode_set(void)
+{
+    void *gl1 = load_stub("gl1local/libGLES_CM.so", RTLD_NOW | RTLD_LOCAL);
+    int *calls = local_int(gl1, "stub_begin_calls"), *take = local_int(gl1, "stub_begin_take");
+    CHECK(calls && take);
+    if (!calls || !take)
+        return;
+    *take = 0;
+    gl2_take = 1;
+    video_mode_1024x768();
+    CHECK(*calls == 1);
+    CHECK(gl2_w == 1024);                           // GLES 2's takes it
+    *take = 1;
+    SDL_GL_SwapBuffers();
+    CHECK(*calls == 1);
+    CHECK(gl2_presents == 1);
+}
+
+// A title taking its GL functions from SDL_GL_GetProcAddress gets the GLES 1
+// shim's wrappers first, then the GLES 2 frame's, and SDL's for anything else.
+static void proc_address_gets_the_wrappers(void)
+{
+    stub_reset();
+    void *own_vp = dlsym(RTLD_DEFAULT, "glViewport");
+    CHECK(SDL_GL_GetProcAddress("glViewport") == own_vp);                // the GLES 2 frame's
+    CHECK(SDL_GL_GetProcAddress("pdk_gl2_present") == &stub_real_proc);  // not a GL name
+    void *own = dlsym(RTLD_DEFAULT, "glBindFramebuffer");
+    CHECK(own != NULL);
+    CHECK(SDL_GL_GetProcAddress("glBindFramebuffer") == own);            // the GLES 2 frame's
+    CHECK(dlsym(RTLD_DEFAULT, "glDrawArrays") != NULL);
+    CHECK(SDL_GL_GetProcAddress("glDrawArrays") == &stub_real_proc);     // nobody's wrapper
+    CHECK(SDL_GL_GetProcAddress("eglSwapBuffers") == &stub_real_proc);   // not a gl name
+    void *gl1 = load_stub("gl1local/libGLES_CM.so", RTLD_NOW | RTLD_LOCAL);
+    CHECK(gl1 != NULL);
+    void *vp = gl1 ? dlsym(gl1, "glViewport") : NULL;
+    CHECK(vp != NULL);
+    CHECK(vp != own_vp);
+    CHECK(SDL_GL_GetProcAddress("glViewport") == vp);                    // the GLES 1 shim's first
+    CHECK(SDL_GLES_GetProcAddress("glViewport") == vp);                  // Palm's name too
+    CHECK(SDL_GL_GetProcAddress("glBindFramebuffer") == own);
+    CHECK(SDL_GL_GetProcAddress("glDrawArrays") == &stub_real_proc);
+    CHECK(SDL_GL_GetProcAddress(NULL) == NULL);
+}
+
 // A title with a GLES 1 shim that declines (it draws with GLES 2) gets the
 // GLES 2 frame.
 static void gles1_declines_gles2_takes(void)
@@ -499,6 +682,14 @@ int main(void)
     failed += run("a declined GLES 2 frame is left alone", gles2_frame_declined);
     failed += run("GLES 2's frame when GLES 1's declines", gles1_declines_gles2_takes);
     failed += run("a hidden cursor is kept from sdl12-compat", hidden_cursor_kept_from_sdl12compat);
+    failed += run("a frame begun at a swap once the GLES 1 shim is loaded", late_frame_begun);
+    failed += run("a late frame that declines is asked once", late_frame_declined);
+    failed += run("a late frame is looked for at the first swaps only", late_frame_first_swaps_only);
+    failed += run("no late frame once GLES 2's took the title", late_frame_not_after_gles2);
+    failed += run("a GLES 1 shim out of the global scope found at the mode-set",
+                  local_gles1_found_at_mode_set);
+    failed += run("one that declines there is not asked at a swap", local_gles1_declining_at_mode_set);
+    failed += run("SDL_GL_GetProcAddress gives the shims' wrappers", proc_address_gets_the_wrappers);
     failed += run("PDK_RELATIVE_MOUSE passes the hide on", relative_mouse_on_request);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;

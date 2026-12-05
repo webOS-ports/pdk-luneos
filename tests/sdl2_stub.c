@@ -68,6 +68,10 @@ struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 int SDL_GL_LoadLibrary(const char *path) { (void)path; return 0; }
 void *SDL_GL_GetProcAddress(const char *name) { (void)name; return NULL; }
 
+// a GL function of the GL library's, global as Mesa's can be: no shim's wrapper
+void glDrawArrays(unsigned mode, int first, int count);
+void glDrawArrays(unsigned mode, int first, int count) { (void)mode; (void)first; (void)count; }
+
 // sdl12-compat's event calls: hand out stub_event once per stub_event_pending.
 unsigned char stub_event[64];
 int stub_event_pending;

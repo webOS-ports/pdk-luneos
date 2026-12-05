@@ -244,8 +244,13 @@ $(OUT)/shimtest/libgl1stub.so: tests/gl1_stub.c | $(OUT)
 	mkdir -p $(OUT)/shimtest
 	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -o $@ $<
 
+$(OUT)/shimtest/gl1local/libGLES_CM.so: tests/gl1_local_stub.c | $(OUT)
+	mkdir -p $(OUT)/shimtest/gl1local
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wl,-soname,libGLES_CM.so -o $@ $<
+
 $(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so \
-                      $(OUT)/shimtest/libSDL2-2.0.so.0 $(OUT)/shimtest/libgl1stub.so
+                      $(OUT)/shimtest/libSDL2-2.0.so.0 $(OUT)/shimtest/libgl1stub.so \
+                      $(OUT)/shimtest/gl1local/libGLES_CM.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_sdl_shim.c \
 	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so $(OUT)/shimtest/libSDL2-2.0.so.0 \
 	    -ldl -Wl,-rpath,'$$ORIGIN/shimtest'

@@ -66,12 +66,50 @@ int pdkshim_mode_h;
 int pdkshim_mode_gl;
 
 // Which GLES shim draws a GL title's frame: GLES 1's (libGLES_CM, pdk_gl_*) or,
-// for a GLES 2 title, libgles2frame's (pdk_gl2_*). Set at each GL mode-set.
-static int s_gl2_frame;
+// for a GLES 2 title, libgles2frame's (pdk_gl2_*), in bit 0. Set at each GL
+// mode-set, and when a frame is begun after it (late_begin), with a count above
+// that bit so that what was looked up for the frame before is looked up again.
+static int s_frame_state;
+
+static int frame_state(void)
+{
+    return __atomic_load_n(&s_frame_state, __ATOMIC_ACQUIRE);
+}
 
 static int frame_family(void)
 {
-    return __atomic_load_n(&s_gl2_frame, __ATOMIC_ACQUIRE);
+    return frame_state() & 1;
+}
+
+static void set_frame_family(int gl2)
+{
+    __atomic_store_n(&s_frame_state, ((frame_state() >> 1) + 1) << 1 | (gl2 ? 1 : 0),
+                     __ATOMIC_RELEASE);
+}
+
+// A GL mode-set whose frame waits for the GLES 1 shim (see late_begin): the
+// size asked for, the surface given, and how many swaps it has been looked for.
+static int s_late_w, s_late_h, s_late_swaps;
+static struct SDL_Surface *s_late_surface;
+
+// The GLES 1 shim (our libGLES_CM.so) when it is loaded, or NULL. A title that
+// gets its GL through a library it dlopens without RTLD_GLOBAL has the shim
+// loaded but outside the global scope, where RTLD_DEFAULT does not look:
+// Xash3D's renderer, whose frame was never begun nor its touches mapped.
+static void *gles1_handle(void)
+{
+    static void *shim;          // once found it stays: nothing unloads it
+    if (!shim)
+        shim = dlopen("libGLES_CM.so", RTLD_LAZY | RTLD_NOLOAD);
+    return shim;
+}
+
+// A symbol of the GLES 1 shim, wherever it was loaded, or NULL. Its own first,
+// so that a frame is begun, presented and mapped by the one library.
+static void *gles1_sym(const char *name)
+{
+    void *p = gles1_handle() ? dlsym(gles1_handle(), name) : NULL;
+    return p ? p : dlsym(RTLD_DEFAULT, name);
 }
 
 // That shim's function `what` (begin, present, map_point, frame_size), or NULL.
@@ -79,7 +117,7 @@ static void *frame_fn(const char *what)
 {
     char name[32];
     snprintf(name, sizeof(name), "%s%s", frame_family() ? "pdk_gl2_" : "pdk_gl_", what);
-    return dlsym(RTLD_DEFAULT, name);
+    return frame_family() ? dlsym(RTLD_DEFAULT, name) : gles1_sym(name);
 }
 
 static void (*s_resize_cb)(int, int);
@@ -120,6 +158,37 @@ int SDL_GLES_LoadLibrary(const char *path)
 {
     TRACE("SDL_GLES_LoadLibrary(%s)", path ? path : "(default)");
     return SDL_GL_LoadLibrary(path);
+}
+
+// Whether p is in the same object as q.
+static int same_object(void *p, void *q)
+{
+    Dl_info a, b;
+    return p && q && dladdr(p, &a) && dladdr(q, &b) && a.dli_fbase == b.dli_fbase;
+}
+
+// A title that takes its GL functions from SDL_GL_GetProcAddress (Xash3D) gets
+// the GL library's own, past the GLES shims a title linking them gets: no
+// viewport scaling, no frame of its own. It gets the shims' wrappers here
+// instead, the GLES 1 shim's first, as a title linking libGLES_CM would.
+// Only those: any other name is SDL's to give.
+void *SDL_GL_GetProcAddress(const char *proc)
+{
+    static void *(*real)(const char *);
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_GL_GetProcAddress");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    if (proc && strncmp(proc, "gl", 2) == 0) {
+        void *gl1 = gles1_sym("pdk_gl_present");
+        void *p = gles1_handle() ? dlsym(gles1_handle(), proc) : NULL;
+        if (same_object(p, gl1))
+            return p;
+        p = dlsym(RTLD_DEFAULT, proc);
+        if (same_object(p, gl1) || same_object(p, dlsym(RTLD_DEFAULT, "pdk_gl2_present")))
+            return p;
+    }
+    return real ? real(proc) : NULL;
 }
 
 void *SDL_GLES_GetProcAddress(const char *proc)
@@ -248,6 +317,18 @@ static void request_gles_renderer(void)
     TRACE("software surface: OpenGL ES 2.0, renderer %s", getenv("SDL_RENDER_DRIVER"));
 }
 
+// What the title asked for, which is what it draws into once it has a frame of
+// its own; a GL surface has no pixels, so only the size it reports changes.
+static void own_size(SDL_Surface *s, int w, int h)
+{
+    s->w = w;
+    s->h = h;
+    s->clip_rect.x = 0;
+    s->clip_rect.y = 0;
+    s->clip_rect.w = (uint16_t)w;
+    s->clip_rect.h = (uint16_t)h;
+}
+
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 {
     static setvideomode_fn real;
@@ -278,10 +359,12 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     // libgles2frame (pdk_gl2_begin), which pdk-run preloads.
     int (*gl_begin)(int, int) = NULL, (*gl2_begin)(int, int) = NULL;
     if ((flags & SDL_OPENGL) && !getenv("PDK_GL_NO_OFFSCREEN")) {
-        void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_begin");
+        void *sym = gles1_sym("pdk_gl_begin");
         memcpy(&gl_begin, &sym, sizeof(gl_begin));
         sym = dlsym(RTLD_DEFAULT, "pdk_gl2_begin");
         memcpy(&gl2_begin, &sym, sizeof(gl2_begin));
+        TRACE("SetVideoMode: GL frames: GLES 1 %s, GLES 2 %s", gl_begin ? "found" : "not loaded",
+              gl2_begin ? "found" : "not loaded");
         if (!gl_begin)
             gl_begin = gl2_begin;
     }
@@ -406,26 +489,27 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         pdkshim_mode_h = h;
         s = real(w, h, bpp, flags);
     }
+    s_late_w = s_late_h = s_late_swaps = 0;
+    s_late_surface = NULL;
     if (gl_begin && s) {
         // A title that links libGLES_CM may still draw with GLES 2 (NME's
         // engine links both): the GLES 1 shim then declines, and GLES 2's takes it.
+        const int gl1_loaded = gl_begin != gl2_begin;
         int framed = gl_begin(asked_w, asked_h);
         int gl2 = framed && gl_begin == gl2_begin;
         if (!framed && gl2_begin && gl_begin != gl2_begin)
             framed = gl2 = gl2_begin(asked_w, asked_h);
-        __atomic_store_n(&s_gl2_frame, gl2, __ATOMIC_RELEASE);
+        set_frame_family(gl2);
         if (framed) {
-            // what the title asked for, which is what it draws into; a GL surface
-            // has no pixels, so only the size it reports changes
-            s->w = asked_w;
-            s->h = asked_h;
-            s->clip_rect.x = 0;
-            s->clip_rect.y = 0;
-            s->clip_rect.w = (uint16_t)asked_w;
-            s->clip_rect.h = (uint16_t)asked_h;
+            own_size(s, asked_w, asked_h);
             TRACE("  -> drawing into its own %dx%d framebuffer", asked_w, asked_h);
         } else {
             TRACE("  -> no framebuffer of its own: viewport scaling of %dx%d", asked_w, asked_h);
+            if (!gl1_loaded) {
+                s_late_w = asked_w;
+                s_late_h = asked_h;
+                s_late_surface = s;
+            }
         }
         // Either way the title's own size is what touches map to and, without a
         // framebuffer of its own, what the GLES shim scales viewports from.
@@ -553,8 +637,8 @@ static void fix_event_coords(void *ev)
         int sw = 0, sh = 0;
         static int (*frame_size)(int *, int *);
         static int frame_probed = -1;
-        if (frame_probed != frame_family()) {
-            frame_probed = frame_family();
+        if (frame_probed != frame_state()) {
+            frame_probed = frame_state();
             void *sym = frame_fn("frame_size");
             memcpy(&frame_size, &sym, sizeof(frame_size));
         }
@@ -952,8 +1036,8 @@ static int scale_mouse(int *x, int *y)
     // GLES shim draws that frame into, so a touch lands where the picture is.
     static int (*gl_map)(int, int, int *, int *);
     static int gl_map_probed = -1;
-    if (gl_map_probed != frame_family()) {
-        gl_map_probed = frame_family();
+    if (gl_map_probed != frame_state()) {
+        gl_map_probed = frame_state();
         void *sym = frame_fn("map_point");
         memcpy(&gl_map, &sym, sizeof(gl_map));
     }
@@ -1211,13 +1295,42 @@ void SDL_JoystickUpdate(void)
 //
 // A GL title drawing into its own framebuffer (see SDL_SetVideoMode) has its
 // frame put on the card by the GLES shim just before the swap.
+// A GL title whose GLES 1 shim was not loaded at its mode-set: Xash3D makes its
+// window first and loads its renderer, and libGLES_CM with it, after. It drew
+// the 720x1612 it asked for into the 720x1390 card unscaled, its top cut off,
+// while touches were scaled to the whole of it: every tap landed rows below.
+// Its frame is begun at one of its first swaps instead, once the shim is there.
+#define LATE_BEGIN_SWAPS 120
+static void late_begin(void)
+{
+    if (s_late_w <= 0 || s_late_swaps >= LATE_BEGIN_SWAPS)
+        return;
+    s_late_swaps++;
+    void *sym = gles1_sym("pdk_gl_begin");
+    if (!sym)
+        return;
+    int (*begin)(int, int);
+    memcpy(&begin, &sym, sizeof(begin));
+    const int w = s_late_w, h = s_late_h;
+    s_late_w = s_late_h = 0;
+    if (!begin(w, h)) {
+        TRACE("SDL_GL_SwapBuffers: the GLES 1 shim declines a %dx%d frame", w, h);
+        return;
+    }
+    set_frame_family(0);
+    if (s_late_surface)
+        own_size(s_late_surface, w, h);
+    TRACE("SDL_GL_SwapBuffers: drawing into its own %dx%d framebuffer from now on", w, h);
+}
+
 void SDL_GL_SwapBuffers(void)
 {
+    late_begin();
     static void (*real)(void);
     static void (*present)(void);
     static int probed = -1;
-    if (probed != frame_family()) {
-        probed = frame_family();
+    if (probed != frame_state()) {
+        probed = frame_state();
         void *sym = dlsym(RTLD_NEXT, "SDL_GL_SwapBuffers");
         memcpy(&real, &sym, sizeof(real));
         sym = frame_fn("present");
