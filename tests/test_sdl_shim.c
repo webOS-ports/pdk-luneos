@@ -8,10 +8,14 @@
 //   make test
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -76,6 +80,52 @@ int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy)
 }
 void SDL_GL_SwapBuffers(void);
 typedef struct { uint32_t flags; void *format; int w, h; } surface_head;  // the shim's SDL_Surface
+
+// libgles2frame's upload: a copy of what it was handed, while gl2_upload_ok
+static int gl2_upload_ok = 1, gl2_uploads, gl2_up_w, gl2_up_h;
+static unsigned char gl2_up_first[4], gl2_up_last[4];   // the first and last pixels
+int pdk_gl2_upload(const void *rgba, int w, int h);
+int pdk_gl2_upload(const void *rgba, int w, int h)
+{
+    gl2_uploads++;
+    gl2_up_w = w;
+    gl2_up_h = h;
+    memcpy(gl2_up_first, rgba, 4);
+    memcpy(gl2_up_last, (const unsigned char *)rgba + ((size_t)w * (size_t)h - 1) * 4, 4);
+    return gl2_upload_ok;
+}
+
+// sdl12-compat's surfaces and screen calls (sdl12_stub.c)
+typedef struct { uint8_t r, g, b, unused; } color;
+typedef struct { int ncolors; color *colors; } palette;
+typedef struct {
+    palette *palette;
+    uint8_t bits, bytes, rloss, gloss, bloss, aloss, rshift, gshift, bshift, ashift;
+    uint32_t rmask, gmask, bmask, amask, colorkey;
+    uint8_t alpha;
+} pixel_format;
+typedef struct {
+    uint32_t flags;
+    pixel_format *format;
+    int w, h;
+    uint16_t pitch;
+    void *pixels;
+} screen_surface;
+extern int stub_surfaces_made, stub_surfaces_freed, stub_create_fail;
+extern int stub_flips, stub_updates, stub_swaps, stub_display_formats, stub_palette_flags;
+extern const pixel_format *stub_converted_to;
+extern uint32_t stub_converted_flags;
+extern void *stub_video_surface;
+struct SDL_Surface *SDL_GetVideoSurface(void);
+int SDL_Flip(struct SDL_Surface *s);
+void SDL_UpdateRect(struct SDL_Surface *s, int32_t x, int32_t y, uint32_t w, uint32_t h);
+void SDL_UpdateRects(struct SDL_Surface *s, int n, void *rects);
+int SDL_SetPalette(struct SDL_Surface *s, int flags, const color *colors, int first, int n);
+int SDL_SetColors(struct SDL_Surface *s, const color *colors, int first, int n);
+struct SDL_Surface *SDL_DisplayFormat(struct SDL_Surface *s);
+struct SDL_Surface *SDL_CreateRGBSurface(uint32_t flags, int w, int h, int bpp, uint32_t r,
+                                         uint32_t g, uint32_t b, uint32_t a);
+void SDL_FreeSurface(struct SDL_Surface *s);
 
 #define SDL_OPENGL 0x00000002u
 #define SDL_FULLSCREEN 0x80000000u
@@ -201,6 +251,7 @@ static void multi_mouse_is_mapped(void)
 static void software_pointer_left_to_sdl12compat(void)
 {
     stub_reset();
+    setenv("PDK_SW_NO_FRAME", "1", 1);      // turned, it would be mapped through the frame
     setenv("PDK_SCREEN_WIDTH", "720", 1);
     setenv("PDK_SCREEN_HEIGHT", "1612", 1);
     CHECK(SDL_SetVideoMode(800, 600, 16, 0) != NULL);
@@ -218,10 +269,12 @@ static void software_pointer_left_to_sdl12compat(void)
     CHECK((ev[4] | ev[5] << 8) == 120 && (ev[6] | ev[7] << 8) == 75);
 }
 
-// A software mode wider than the panel is scaled down whole, not clamped.
+// A software mode wider than the panel is scaled down whole, not clamped
+// (here without the frame a landscape one gets now).
 static void oversized_software_mode_scaled(void)
 {
     stub_reset();
+    setenv("PDK_SW_NO_FRAME", "1", 1);
     setenv("PDK_SCREEN_WIDTH", "720", 1);
     setenv("PDK_SCREEN_HEIGHT", "1612", 1);
     CHECK(SDL_SetVideoMode(800, 600, 16, 0) != NULL);
@@ -634,6 +687,325 @@ static void relative_mouse_on_request(void)
     CHECK(stub_cursor_shown == 1);                  // and the hide kept back
 }
 
+// ------------------------------------------- the accelerometer as joystick 0
+int SDL_NumJoysticks(void);
+void *SDL_JoystickOpen(int i);
+short SDL_JoystickGetAxis(void *j, int axis);
+int SDL_JoystickNumAxes(void *j);
+void SDL_JoystickClose(void *j);
+
+// sensord's socket, in a directory of the test's own (SENSORFW_SOCKET_PATH);
+// the D-Bus side is tests/dbus_stub.c, which gives session 7.
+static char s_accel_dir[64], s_accel_sock[128];
+
+static int sensord_up(void)
+{
+    snprintf(s_accel_dir, sizeof(s_accel_dir), "shim-accel.XXXXXX");
+    char run_dir[96];
+    if (!mkdtemp(s_accel_dir))
+        return -1;
+    snprintf(run_dir, sizeof(run_dir), "%s/run", s_accel_dir);
+    snprintf(s_accel_sock, sizeof(s_accel_sock), "%s/sensord.sock", run_dir);
+    setenv("SENSORFW_SOCKET_PATH", s_accel_dir, 1);
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", s_accel_sock);
+    if (mkdir(run_dir, 0700) != 0 || fd < 0 ||
+        bind(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0 || listen(fd, 2) != 0)
+        return -1;
+    return fd;
+}
+
+static void sensord_down(int fd)
+{
+    char run_dir[96];
+    snprintf(run_dir, sizeof(run_dir), "%s/run", s_accel_dir);
+    close(fd);
+    unlink(s_accel_sock);
+    rmdir(run_dir);
+    rmdir(s_accel_dir);
+}
+
+// The tag, then one frame of one sample: x, y, z in milli-g.
+static int send_sample(int fd, float x, float y, float z)
+{
+    unsigned char buf[1 + 4 + 24] = { 'T' };
+    const uint32_t one = 1;
+    memcpy(buf + 1, &one, 4);
+    memcpy(buf + 5 + 8, &x, 4);
+    memcpy(buf + 5 + 12, &y, 4);
+    memcpy(buf + 5 + 16, &z, 4);
+    return write(fd, buf, sizeof(buf)) == (ssize_t)sizeof(buf) ? 0 : -1;
+}
+
+// What the title reads from joystick 0 once sensord sent a reading; the axes
+// of a level device before.
+static void tilt(float x, float y, float z, short axes[3])
+{
+    const int listen_fd = sensord_up();
+    CHECK(listen_fd >= 0);
+    CHECK(SDL_NumJoysticks() == 1);
+    void *j = SDL_JoystickOpen(0);
+    CHECK(j != NULL && SDL_JoystickNumAxes(j) == 3);
+    CHECK(SDL_JoystickOpen(1) == NULL);
+    const int fd = accept(listen_fd, NULL, NULL);
+    int32_t session = -1;
+    CHECK(fd >= 0 && read(fd, &session, 4) == 4 && session == 7);
+    CHECK(SDL_JoystickGetAxis(j, 0) == 0 && SDL_JoystickGetAxis(j, 1) == 0 && SDL_JoystickGetAxis(j, 2) == 0);
+    CHECK(send_sample(fd, x, y, z) == 0);
+    for (int i = 0; i < 3; i++)
+        axes[i] = SDL_JoystickGetAxis(j, i);
+    SDL_JoystickClose(j);
+    char c;
+    CHECK(read(fd, &c, 1) == 0);                    // the session is ended
+    CHECK(SDL_JoystickGetAxis(j, 0) == 0);
+    close(fd);
+    sensord_down(listen_fd);
+}
+
+static void tilt_reaches_the_axes(void)
+{
+    unsetenv("PDK_ACCEL");
+    unsetenv("PDK_ACCEL_FLIP");
+    short a[3];
+    tilt(250, 500, -1000, a);
+    CHECK(a[0] == 8192 && a[1] == -16384 && a[2] == -32768);
+}
+
+static void tilt_flipped_on_request(void)
+{
+    unsetenv("PDK_ACCEL");
+    setenv("PDK_ACCEL_FLIP", "xy", 1);
+    short a[3];
+    tilt(250, 500, -1000, a);
+    CHECK(a[0] == -8192 && a[1] == 16384 && a[2] == -32768);
+}
+
+static void level_without_sensor(void)
+{
+    setenv("PDK_ACCEL", "0", 1);
+    const int listen_fd = sensord_up();
+    void *j = SDL_JoystickOpen(0);
+    CHECK(j != NULL);
+    int fd = -1;
+    const int flags = fcntl(listen_fd, F_GETFL);
+    CHECK(fcntl(listen_fd, F_SETFL, flags | O_NONBLOCK) == 0);
+    fd = accept(listen_fd, NULL, NULL);
+    CHECK(fd < 0);                                  // nobody connected
+    CHECK(SDL_JoystickGetAxis(j, 0) == 0 && SDL_JoystickGetAxis(j, 1) == 0 && SDL_JoystickGetAxis(j, 2) == 0);
+    SDL_JoystickClose(j);
+    if (fd >= 0)
+        close(fd);
+    sensord_down(listen_fd);
+    // no sensord at all: a joystick still, level
+    unsetenv("PDK_ACCEL");
+    setenv("SENSORFW_SOCKET_PATH", "shim-accel-none", 1);
+    j = SDL_JoystickOpen(0);
+    CHECK(j != NULL && SDL_JoystickGetAxis(j, 1) == 0);
+    SDL_JoystickClose(j);
+}
+
+// A software title's landscape screen on the upright card: a GL window and
+// the GLES 2 frame of a GL title, and a surface of its own to draw into, which
+// is put into the frame at each flip.
+static screen_surface *turned_software_screen(int w, int h, int bpp, uint32_t flags)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    unsetenv("PDK_DEVICES");
+    unsetenv("PDK_ART_SCREEN");
+    unsetenv("PDK_SW_NO_FRAME");
+    unsetenv("SDL_RENDER_DRIVER");
+    return (screen_surface *)SDL_SetVideoMode(w, h, bpp, flags);
+}
+
+static void landscape_software_screen_framed(void)
+{
+    screen_surface *s = turned_software_screen(1024, 768, 8, SDL_FULLSCREEN);
+    CHECK(s != NULL && s != stub_video_surface);
+    CHECK(s && s->w == 1024 && s->h == 768 && s->format->bits == 8);
+    // no masks: sdl12-compat would take them for a colour ramp, and the title
+    // would see masks on its 8-bit screen that SDL 1.2 never gave it
+    CHECK(s && s->format->rmask == 0 && s->format->gmask == 0 && s->format->bmask == 0);
+    CHECK(stub_mode_calls == 1);
+    CHECK(stub_mode_flags & SDL_OPENGL);                  // a GL window...
+    CHECK(!(stub_mode_flags & SDL_FULLSCREEN));
+    CHECK(stub_mode_w == 720 && stub_mode_h == 1612);     // ...at the panel's size
+    CHECK(stub_attr[PROFILE_MASK] == PROFILE_ES && stub_attr[MAJOR] == 2);
+    CHECK(gl2_w == 1024 && gl2_h == 768);
+    CHECK(pdkshim_mode_w == 1024 && pdkshim_mode_h == 768 && pdkshim_mode_gl == 1);
+    CHECK((void *)SDL_GetVideoSurface() == (void *)s);
+    // each depth in SDL 1.2's masks for it
+    s = turned_software_screen(800, 600, 16, 0);
+    CHECK(s && s->format->bits == 16 && s->format->rmask == 0xF800 && s->format->gmask == 0x07E0);
+    s = turned_software_screen(800, 600, 15, 0);
+    CHECK(s && s->format->bits == 15 && s->format->rmask == 0x7C00);
+    s = turned_software_screen(800, 600, 24, 0);
+    CHECK(s && s->format->bits == 24 && s->format->rmask == 0xFF0000);
+    s = turned_software_screen(800, 600, 0, 0);
+    CHECK(s && s->format->bits == 32 && s->format->bmask == 0xFF);
+    s = turned_software_screen(800, 600, 12, 0);          // no such depth: 32
+    CHECK(s && s->format->bits == 32 && s->format->rmask == 0xFF0000);
+}
+
+// A flip, an update of a part and of several put the whole screen into the
+// frame, through its palette, and swap; a flip of another surface is sdl12-compat's.
+static void software_flip_fills_the_frame(void)
+{
+    screen_surface *s = turned_software_screen(1024, 768, 8, 0);
+    CHECK(s != NULL);
+    if (!s) return;
+    const color pal[2] = { { 10, 20, 30, 0 }, { 200, 100, 50, 0 } };
+    CHECK(SDL_SetColors((struct SDL_Surface *)s, pal, 0, 2) == 1);
+    CHECK(stub_palette_flags == 3);
+    CHECK(gl2_uploads == 1 && stub_swaps == 1);           // shown at once
+    unsigned char *px = s->pixels;
+    px[0] = 1;                                            // top left
+    px[(size_t)s->pitch * 767 + 1023] = 0;                // bottom right
+    CHECK(SDL_Flip((struct SDL_Surface *)s) == 0);
+    CHECK(gl2_uploads == 2 && gl2_up_w == 1024 && gl2_up_h == 768);
+    // bottom row first: the frame's first pixel is the bottom left, its last the top right
+    CHECK(gl2_up_first[0] == 10 && gl2_up_first[1] == 20 && gl2_up_first[2] == 30 && gl2_up_first[3] == 255);
+    CHECK(gl2_up_last[0] == 10);
+    px[(size_t)s->pitch * 767] = 1;
+    SDL_UpdateRect((struct SDL_Surface *)s, 0, 760, 10, 8);
+    CHECK(gl2_uploads == 3 && gl2_up_first[0] == 200 && gl2_up_first[2] == 50);
+    SDL_UpdateRects((struct SDL_Surface *)s, 0, NULL);
+    CHECK(gl2_uploads == 4);
+    CHECK(gl2_presents == 4 && stub_swaps == 4);
+    CHECK(stub_flips == 0 && stub_updates == 0);
+    int other = 0;
+    CHECK(SDL_Flip((struct SDL_Surface *)&other) == 0);
+    SDL_UpdateRect((struct SDL_Surface *)&other, 0, 0, 0, 0);
+    SDL_UpdateRects((struct SDL_Surface *)&other, 0, NULL);
+    CHECK(stub_flips == 1 && stub_updates == 2 && gl2_uploads == 4);
+}
+
+// A flip that reaches no frame (another thread's, without the GL context)
+// swaps nothing.
+static void software_flip_without_frame(void)
+{
+    screen_surface *s = turned_software_screen(1024, 768, 32, 0);
+    CHECK(s != NULL);
+    gl2_upload_ok = 0;
+    CHECK(SDL_Flip((struct SDL_Surface *)s) == 0);
+    CHECK(gl2_uploads == 1 && stub_swaps == 0 && gl2_presents == 0);
+}
+
+// A change to the physical palette alone is made to the one the pixels are
+// read through, and shown; a logical one alone waits for the flip.
+static void software_physical_palette(void)
+{
+    screen_surface *s = turned_software_screen(1024, 768, 8, 0);
+    CHECK(s != NULL);
+    if (!s) return;
+    const color red = { 255, 0, 0, 0 };
+    CHECK(SDL_SetPalette((struct SDL_Surface *)s, 2, &red, 0, 1) == 1);
+    CHECK(stub_palette_flags == 3);
+    CHECK(s->format->palette->colors[0].r == 255);
+    CHECK(gl2_uploads == 1 && gl2_up_first[0] == 255);
+    const color green = { 0, 255, 0, 0 };
+    CHECK(SDL_SetPalette((struct SDL_Surface *)s, 1, &green, 0, 1) == 1);
+    CHECK(stub_palette_flags == 1 && gl2_uploads == 1);
+    struct SDL_Surface *other = SDL_CreateRGBSurface(0, 4, 4, 8, 0, 0, 0, 0);
+    CHECK(other != NULL);
+    SDL_SetPalette(other, 2, &red, 0, 1);
+    CHECK(stub_palette_flags == 2);                       // another surface's: as it was asked
+    SDL_SetColors(other, &red, 0, 1);
+    CHECK(stub_palette_flags == 3 && gl2_uploads == 1);
+    SDL_FreeSurface(other);
+}
+
+// SDL_DisplayFormat converts to the title's screen, as sdl12-compat does to its
+// own, with the same flags kept.
+static void software_display_format(void)
+{
+    screen_surface *s = turned_software_screen(1024, 768, 16, 0);
+    CHECK(s != NULL);
+    surface_head art = { 0x1000 | 0x10000 | 0x2000 | 0x1 | 0x4, NULL, 4, 4 };
+    CHECK(SDL_DisplayFormat((struct SDL_Surface *)&art) != NULL);
+    CHECK(s && stub_converted_to == s->format);
+    CHECK(stub_converted_flags == (0x1000 | 0x10000 | 0x2000));
+    CHECK(stub_display_formats == 0);
+}
+
+// Its touches land in the frame, as a GL title's do.
+static void software_touch_mapped(void)
+{
+    CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    stub_mouse_x = 100;
+    stub_mouse_y = 200;
+    stub_mouse_buttons = 1;
+    int x = -1, y = -1;
+    CHECK(SDL_GetMouseState(&x, &y) == 1 && x == 200 && y == 400);
+}
+
+// An upright mode, a landscape window and PDK_SW_NO_FRAME keep sdl12-compat's
+// own screen, as do GL titles and PDK_NO_GLES.
+static void software_frame_only_when_turned(void)
+{
+    CHECK(turned_software_screen(320, 480, 16, 0) == stub_video_surface || stub_mode_calls == 1);
+    CHECK(!(stub_mode_flags & SDL_OPENGL) && gl2_w == 0);
+    CHECK(turned_software_screen(768, 768, 16, 0) != NULL && !(stub_mode_flags & SDL_OPENGL));
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "1612", 1);
+    setenv("PDK_SCREEN_HEIGHT", "720", 1);
+    CHECK(SDL_SetVideoMode(1024, 768, 16, 0) != NULL);
+    CHECK(!(stub_mode_flags & SDL_OPENGL) && gl2_w == 0);
+    const char *off[] = { "PDK_SW_NO_FRAME", "PDK_NO_GLES", "PDK_GL_NO_ROTATE" };
+    for (int i = 0; i < 3; i++) {
+        setenv("PDK_SCREEN_WIDTH", "720", 1);
+        setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+        stub_reset();
+        setenv(off[i], "1", 1);
+        CHECK(SDL_SetVideoMode(1024, 768, 16, 0) != NULL);
+        CHECK(!(stub_mode_flags & SDL_OPENGL) && gl2_w == 0);
+        CHECK(SDL_GetVideoSurface() == stub_video_surface);
+        unsetenv(off[i]);
+    }
+    CHECK(stub_surfaces_made == 0);
+}
+
+// A frame declined, or no surface for it, leaves the title upright as before:
+// sdl12-compat's screen, the mode asked for again without the frame.
+static void software_frame_declined(void)
+{
+    gl2_take = 0;
+    CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    CHECK(stub_mode_calls == 2);
+    CHECK(!(stub_mode_flags & SDL_OPENGL) && (stub_mode_flags & SDL_FULLSCREEN));
+    CHECK(stub_mode_w == 1024 && stub_mode_h == 768);
+    CHECK(pdkshim_mode_gl == 0);
+    CHECK(SDL_GetVideoSurface() == stub_video_surface);
+    gl2_take = 1;
+    stub_create_fail = 1;
+    CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    CHECK(stub_mode_calls == 2 && !(stub_mode_flags & SDL_OPENGL) && pdkshim_mode_gl == 0);
+    CHECK(SDL_GetVideoSurface() == stub_video_surface);
+    stub_create_fail = 0;
+    stub_reset();
+    gl2_w = 0;
+    stub_mode_fail = 1;                                   // no GL window
+    CHECK(SDL_SetVideoMode(1024, 768, 16, 0) != NULL);
+    CHECK(stub_mode_calls == 2 && !(stub_mode_flags & SDL_OPENGL));
+    CHECK(gl2_w == 0 && stub_surfaces_made == 0);
+}
+
+// A new mode-set lets the last screen go, framed or not.
+static void software_screen_let_go(void)
+{
+    CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    CHECK(stub_surfaces_made == 1 && stub_surfaces_freed == 0);
+    CHECK(turned_software_screen(1024, 768, 16, 0) != NULL);
+    CHECK(stub_surfaces_made == 2 && stub_surfaces_freed == 1);
+    CHECK(turned_software_screen(320, 480, 16, 0) != NULL);
+    CHECK(stub_surfaces_freed == 2);
+    CHECK(SDL_GetVideoSurface() == stub_video_surface);
+}
+
 static int run(const char *name, void (*test)(void))
 {
     fflush(stdout);
@@ -691,6 +1063,19 @@ int main(void)
     failed += run("one that declines there is not asked at a swap", local_gles1_declining_at_mode_set);
     failed += run("SDL_GL_GetProcAddress gives the shims' wrappers", proc_address_gets_the_wrappers);
     failed += run("PDK_RELATIVE_MOUSE passes the hide on", relative_mouse_on_request);
+    failed += run("the device's tilt reaches joystick 0", tilt_reaches_the_axes);
+    failed += run("PDK_ACCEL_FLIP negates axes", tilt_flipped_on_request);
+    failed += run("joystick 0 is level without the sensor", level_without_sensor);
+    failed += run("a landscape software screen gets a frame", landscape_software_screen_framed);
+    failed += run("a flip fills the frame through the palette", software_flip_fills_the_frame);
+    failed += run("a flip that reaches no frame swaps nothing", software_flip_without_frame);
+    failed += run("a physical palette change is shown", software_physical_palette);
+    failed += run("SDL_DisplayFormat converts to the title's screen", software_display_format);
+    failed += run("a framed software title's touch is mapped", software_touch_mapped);
+    failed += run("a frame only for a landscape screen on an upright card",
+                  software_frame_only_when_turned);
+    failed += run("a declined frame leaves the title upright", software_frame_declined);
+    failed += run("a new mode lets the last screen go", software_screen_let_go);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

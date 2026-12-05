@@ -22,6 +22,7 @@
 int pdk_gl2_begin(int w, int h);
 void pdk_gl2_present(void);
 int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy);
+int pdk_gl2_upload(const void *rgba, int w, int h);
 
 #define CARD_W 64
 #define CARD_H 128
@@ -231,6 +232,87 @@ static void turned(void)
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
+// A software title's frame comes as pixels, bottom row first, and is turned
+// as a drawn one is; the title's texture binding and unpack alignment stay.
+// Nothing is taken before begin, nor a frame of another size.
+static void uploaded(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    static unsigned char rgba[32][48][4];
+    CHECK(pdk_gl2_upload(rgba, 48, 32) == 0);           // no frame yet
+    CHECK(pdk_gl2_begin(48, 32) == 1);
+    // as turned() draws it: left bottom red, left top green, right bottom
+    // blue, right top white; alpha 0
+    static const unsigned char quarter[2][2][4] = { { { 255, 0, 0, 0 }, { 0, 0, 255, 0 } },
+                                                    { { 0, 255, 0, 0 }, { 255, 255, 255, 0 } } };
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 48; x++)
+            memcpy(rgba[y][x], quarter[y >= 16][x >= 24], 4);
+    GLuint mine = 0;
+    glGenTextures(1, &mine);
+    glBindTexture(GL_TEXTURE_2D, mine);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    CHECK(pdk_gl2_upload(rgba, 48, 31) == 0);           // another size
+    CHECK(pdk_gl2_upload(NULL, 48, 32) == 0);
+    CHECK(pdk_gl2_upload(rgba, 48, 32) == 1);
+    GLint tex = 0, align = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+    CHECK((GLuint)tex == mine);
+    CHECK(align == 1);
+    pdk_gl2_present();
+    unsigned char px[4];
+    card_pixel(16, 100, px);                    // card's top left: the frame's bottom left
+    CHECK(is(px, 255, 0, 0));
+    card_pixel(48, 100, px);
+    CHECK(is(px, 0, 255, 0));
+    card_pixel(16, 28, px);
+    CHECK(is(px, 0, 0, 255));
+    card_pixel(48, 28, px);
+    CHECK(is(px, 255, 255, 255));
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// The title's unpack alignment does not reach the frame's rows: at 8, a frame
+// 3 pixels wide (12-byte rows) would be read 16 bytes a row.
+static void uploaded_whatever_the_alignment(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    CHECK(pdk_gl2_begin(3, 2) == 1);
+    const unsigned char rgba[2][3][4] = { { { 1, 0, 0, 0 }, { 2, 0, 0, 0 }, { 3, 0, 0, 0 } },
+                                          { { 4, 0, 0, 0 }, { 5, 0, 0, 0 }, { 6, 0, 0, 0 } } };
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
+    CHECK(pdk_gl2_upload(rgba, 3, 2) == 1);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);       // the title's 0: the frame
+    unsigned char px[4] = { 0 };
+    glReadPixels(0, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK(px[0] == 4);
+    glReadPixels(2, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK(px[0] == 6);
+    glReadPixels(2, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK(px[0] == 3);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// Pixels from a thread with another context are not the frame's: refused.
+static void upload_from_another_context(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    CHECK(pdk_gl2_begin(4, 4) == 1);
+    EGLDisplay d = eglGetCurrentDisplay();
+    EGLSurface s = eglGetCurrentSurface(EGL_DRAW);
+    EGLConfig c;
+    EGLint id = 0, n = 0;
+    eglQueryContext(d, eglGetCurrentContext(), EGL_CONFIG_ID, &id);
+    const EGLint want[] = { EGL_CONFIG_ID, id, EGL_NONE };
+    CHECK(eglChooseConfig(d, want, &c, 1, &n) && n == 1);
+    const EGLint es2[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    EGLContext other = eglCreateContext(d, c, EGL_NO_CONTEXT, es2);
+    CHECK(other != EGL_NO_CONTEXT && eglMakeCurrent(d, s, s, other));
+    static const unsigned char rgba[4][4][4];
+    CHECK(pdk_gl2_upload(rgba, 4, 4) == 0);
+}
+
 // A title's vertex array object is put aside while the frame is drawn, and
 // left as it was. Mesa gives a GLES 3 context for a GLES 2 request.
 static void vertex_array_kept(void)
@@ -373,6 +455,9 @@ int main(void)
     int bad = 0;
     bad += run("frame presented opaque, state kept, touch mapped", upright);
     bad += run("landscape frame turned on the upright card", turned);
+    bad += run("a software frame uploaded and turned", uploaded);
+    bad += run("a frame's rows whatever the title's alignment", uploaded_whatever_the_alignment);
+    bad += run("no upload from another context", upload_from_another_context);
     bad += run("a title's vertex array object kept", vertex_array_kept);
     bad += run("nothing changes before begin", inert);
     bad += run("bad sizes refused", bad_sizes_refused);

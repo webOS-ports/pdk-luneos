@@ -17,6 +17,8 @@
 #include <dlfcn.h>
 #include "present_geom.h"
 #include "palm_glattr.h"
+#include "accel.h"
+#include "swframe.h"
 
 #define SDL_OPENGL      0x00000002
 #define SDL_OPENGLES     0x00000040   // Palm addition
@@ -36,6 +38,31 @@ typedef struct SDL_Surface {
     struct { int16_t x, y; uint16_t w, h; } clip_rect;  // 0x20
 } SDL_Surface;
 
+// SDL 1.2's public pixel format and palette, which sdl12-compat keeps as well.
+typedef struct SDL_Color { uint8_t r, g, b, unused; } SDL_Color;
+typedef struct SDL_Palette { int ncolors; SDL_Color *colors; } SDL_Palette;
+typedef struct SDL_PixelFormat {
+    SDL_Palette *palette;
+    uint8_t  BitsPerPixel, BytesPerPixel;
+    uint8_t  Rloss, Gloss, Bloss, Aloss;
+    uint8_t  Rshift, Gshift, Bshift, Ashift;
+    uint32_t Rmask, Gmask, Bmask, Amask;
+    uint32_t colorkey;
+    uint8_t  alpha;
+} SDL_PixelFormat;
+
+#define SDL_LOGPAL       0x01
+#define SDL_PHYSPAL      0x02
+#define SDL_SRCCOLORKEY  0x00001000
+#define SDL_RLEACCELOK   0x00002000
+#define SDL_SRCALPHA     0x00010000
+
+// sdl12-compat's, below us
+extern SDL_Surface *SDL_CreateRGBSurface(uint32_t flags, int w, int h, int bpp, uint32_t r,
+                                         uint32_t g, uint32_t b, uint32_t a);
+extern void SDL_FreeSurface(SDL_Surface *s);
+extern SDL_Surface *SDL_ConvertSurface(SDL_Surface *s, const SDL_PixelFormat *fmt, uint32_t flags);
+
 // stock SDL 1.2 entry points, resolved from sdl12-compat at load time
 extern int   SDL_GL_LoadLibrary(const char *path);
 extern void *SDL_GL_GetProcAddress(const char *proc);
@@ -44,6 +71,9 @@ typedef SDL_Surface *(*setvideomode_fn)(int, int, int, uint32_t);
 
 // defined further down; used by SDL_SetVideoMode to resolve "native resolution"
 int SDL_WebOsHookGetDisplayRect(int *x, int *y, int *w, int *h);
+
+// defined at the end; a software title's frame is put on the card through it
+void SDL_GL_SwapBuffers(void);
 
 // defined with the mouse handling further down; used by the event wrappers to put
 // event coordinates back into the game's own space
@@ -329,8 +359,172 @@ static void own_size(SDL_Surface *s, int w, int h)
     s->clip_rect.h = (uint16_t)h;
 }
 
+// A software title's landscape screen on an upright card. sdl12-compat scales
+// a software surface into the window as it is, never turned: a TouchPad title's
+// 1024x768 (Commander Keen, Jewels, ScummVM) or Anagramarama HD's 800x600 came
+// out as a band across the middle of the card, a third of its height, while a
+// GL title's frame is turned to fill it (present_fit). Such a title gets a GL
+// window and the GLES 2 frame of a GL title instead, and draws into a surface
+// of its own, which is put into that frame at each flip and turned with it. Its
+// touches are mapped through the frame as a GL title's are. PDK_SW_NO_FRAME
+// leaves it to sdl12-compat.
+static SDL_Surface *s_sw;          // the title's screen while it has a frame
+static uint8_t *s_sw_rgba;         // its pixels as the frame takes them
+static int s_sw_refused;           // set while a mode-set is retried without one
+static unsigned s_sw_missed;       // flips that reached no frame
+
+SDL_Surface *SDL_GetVideoSurface(void)
+{
+    if (s_sw)
+        return s_sw;
+    SDL_Surface *(*real)(void) = (SDL_Surface *(*)(void))dlsym(RTLD_NEXT, "SDL_GetVideoSurface");
+    return real ? real() : NULL;
+}
+
+static int sw_frame_wanted(int w, int h, int sw, int sh)
+{
+    return !s_sw_refused && w > h && sh > sw && sw > 0 && !getenv("PDK_SW_NO_FRAME") &&
+           !getenv("PDK_NO_GLES") && !getenv("PDK_GL_NO_ROTATE");
+}
+
+static void sw_release(void)
+{
+    if (s_sw)
+        SDL_FreeSurface(s_sw);
+    free(s_sw_rgba);
+    s_sw = NULL;
+    s_sw_rgba = NULL;
+}
+
+// The title's screen: a plain surface of the depth it asked for, in the masks
+// SDL 1.2 gave each depth.
+static SDL_Surface *sw_screen(int w, int h, int bpp)
+{
+    uint32_t r = 0xFF0000, g = 0x00FF00, b = 0x0000FF;
+    if (bpp == 8) {
+        r = g = b = 0;
+    } else if (bpp == 15) {
+        r = 0x7C00; g = 0x03E0; b = 0x001F;
+    } else if (bpp == 16) {
+        r = 0xF800; g = 0x07E0; b = 0x001F;
+    } else if (bpp != 24) {
+        bpp = 32;
+    }
+    uint8_t *rgba = malloc((size_t)w * (size_t)h * 4u);
+    SDL_Surface *s = rgba ? SDL_CreateRGBSurface(0, w, h, bpp, r, g, b, 0) : NULL;
+    if (!s || !s->pixels || !s->format || s->w != w || s->h != h) {
+        if (s)
+            SDL_FreeSurface(s);
+        free(rgba);
+        return NULL;
+    }
+    s_sw_rgba = rgba;
+    return s;
+}
+
+// The title's screen onto the card: into the frame, then the frame turned onto
+// the card by the swap.
+static void sw_present(void)
+{
+    static int (*upload)(const void *, int, int);
+    if (!upload) {
+        void *sym = dlsym(RTLD_DEFAULT, "pdk_gl2_upload");
+        memcpy(&upload, &sym, sizeof(upload));
+    }
+    const SDL_Surface *s = s_sw;
+    const SDL_PixelFormat *pf = s->format;
+    struct swframe_format f = {
+        pf->BytesPerPixel, { pf->Rmask, pf->Gmask, pf->Bmask }, { pf->Rshift, pf->Gshift, pf->Bshift },
+        NULL, 0
+    };
+    if (pf->BytesPerPixel == 1 && pf->palette && pf->palette->colors) {
+        f.palette = (const uint8_t *)pf->palette->colors;
+        f.ncolors = pf->palette->ncolors;
+    }
+    if (!upload || swframe_rgba(&f, s->pixels, s->pitch, s->w, s->h, s_sw_rgba) < 0 ||
+        !upload(s_sw_rgba, s->w, s->h)) {
+        // another thread's flip, without the GL context: not drawn
+        if (s_sw_missed++ == 0)
+            TRACE("software frame: a flip reached no frame (%s)", upload ? "no context here" : "no libgles2frame");
+        return;
+    }
+    SDL_GL_SwapBuffers();
+}
+
+int SDL_Flip(SDL_Surface *s)
+{
+    if (s && s == s_sw) {
+        sw_present();
+        return 0;
+    }
+    int (*real)(SDL_Surface *) = (int (*)(SDL_Surface *))dlsym(RTLD_NEXT, "SDL_Flip");
+    return real ? real(s) : -1;
+}
+
+void SDL_UpdateRect(SDL_Surface *s, int32_t x, int32_t y, uint32_t w, uint32_t h)
+{
+    if (s && s == s_sw) {
+        sw_present();
+        return;
+    }
+    void (*real)(SDL_Surface *, int32_t, int32_t, uint32_t, uint32_t) =
+        (void (*)(SDL_Surface *, int32_t, int32_t, uint32_t, uint32_t))dlsym(RTLD_NEXT, "SDL_UpdateRect");
+    if (real)
+        real(s, x, y, w, h);
+}
+
+void SDL_UpdateRects(SDL_Surface *s, int n, void *rects)
+{
+    if (s && s == s_sw) {
+        sw_present();
+        return;
+    }
+    void (*real)(SDL_Surface *, int, void *) =
+        (void (*)(SDL_Surface *, int, void *))dlsym(RTLD_NEXT, "SDL_UpdateRects");
+    if (real)
+        real(s, n, rects);
+}
+
+// The screen has one palette here, the one its pixels are read through: a
+// change to the physical one alone (palette cycling) is made to it, and shown
+// at once, as sdl12-compat shows it on a screen of its own.
+int SDL_SetPalette(SDL_Surface *s, int flags, const SDL_Color *colors, int first, int n)
+{
+    const int screen = s && s == s_sw;
+    if (screen && (flags & SDL_PHYSPAL))
+        flags |= SDL_LOGPAL;
+    int (*real)(SDL_Surface *, int, const SDL_Color *, int, int) =
+        (int (*)(SDL_Surface *, int, const SDL_Color *, int, int))dlsym(RTLD_NEXT, "SDL_SetPalette");
+    const int r = real ? real(s, flags, colors, first, n) : 0;
+    if (screen && (flags & SDL_PHYSPAL))
+        sw_present();
+    return r;
+}
+
+int SDL_SetColors(SDL_Surface *s, const SDL_Color *colors, int first, int n)
+{
+    if (s && s == s_sw)
+        return SDL_SetPalette(s, SDL_LOGPAL | SDL_PHYSPAL, colors, first, n);
+    int (*real)(SDL_Surface *, const SDL_Color *, int, int) =
+        (int (*)(SDL_Surface *, const SDL_Color *, int, int))dlsym(RTLD_NEXT, "SDL_SetColors");
+    return real ? real(s, colors, first, n) : 0;
+}
+
+// The screen's format is the title's surface's, not that of the GL window
+// sdl12-compat has: what SDL_DisplayFormat converts to, as sdl12-compat does.
+SDL_Surface *SDL_DisplayFormat(SDL_Surface *s)
+{
+    if (s_sw && s)
+        return SDL_ConvertSurface(s, s_sw->format,
+                                  s->flags & (SDL_SRCCOLORKEY | SDL_SRCALPHA | SDL_RLEACCELOK));
+    SDL_Surface *(*real)(SDL_Surface *) = (SDL_Surface *(*)(SDL_Surface *))dlsym(RTLD_NEXT, "SDL_DisplayFormat");
+    return real ? real(s) : NULL;
+}
+
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 {
+    const int orig_w = w, orig_h = h, orig_bpp = bpp;
+    const uint32_t orig_flags = flags;
     static setvideomode_fn real;
     if (!real) {
         real = (setvideomode_fn)dlsym(RTLD_NEXT, "SDL_SetVideoMode");
@@ -370,6 +564,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     }
     int asked_w, asked_h;
     int clamp_w = 0, clamp_h = 0;  // the panel, should an oversized mode fail
+    int (*sw_begin)(int, int) = NULL;  // a software title's frame (see s_sw)
 
     {
         int sw = 0, sh = 0;
@@ -396,6 +591,12 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         // sdl12-compat scales the whole of it down to the panel; a 720x1612
         // surface clamped from 800x600 held the title's layout with its right
         // edge cut off (Anagramarama HD). The clamp stays for when that fails.
+        if (!(flags & SDL_OPENGL) && sw_frame_wanted(w, h, sw, sh)) {
+            void *sym = dlsym(RTLD_DEFAULT, "pdk_gl2_begin");
+            memcpy(&sw_begin, &sym, sizeof(sw_begin));
+            if (!sw_begin)
+                TRACE("SetVideoMode: no libgles2frame, a %dx%d software surface stays upright", w, h);
+        }
         if (gl_begin) {
             const int rw = w, rh = h;
             present_palm_frame(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h);
@@ -406,7 +607,13 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         }
         asked_w = w;
         asked_h = h;
-        if (gl_begin && sw > 0 && sh > 0) {
+        if (sw_begin) {
+            TRACE("SetVideoMode: %dx%d software surface, turned in a frame of its own, %dx%d window",
+                  w, h, sw, sh);
+            flags = (flags & ~(uint32_t)SDL_FULLSCREEN) | SDL_OPENGL;
+            w = sw;
+            h = sh;
+        } else if (gl_begin && sw > 0 && sh > 0) {
             // The window is a plain one at the display's size, which the compositor
             // configures to the card (720x1390 on a Brax3). A fullscreen window
             // instead gets a buffer the size of the panel, which the compositor
@@ -436,7 +643,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         //
         // Only for windowed modes that are genuinely smaller than the panel, so a
         // title that already matches the display is untouched.
-        if (!gl_begin && !getenv("PDK_NO_UPSCALE") && !(flags & SDL_FULLSCREEN)
+        if (!gl_begin && !sw_begin && !getenv("PDK_NO_UPSCALE") && !(flags & SDL_FULLSCREEN)
             && sw > 0 && sh > 0 && w > 0 && h > 0 && (w < sw || h < sh)) {
             TRACE("SetVideoMode: upscaling %dx%d to fill %dx%d (fullscreen)",
                   w, h, sw, sh);
@@ -472,15 +679,38 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     static int c_w, c_h, c_bpp;
     static uint32_t c_flags;
 
-    if (cached && w == c_w && h == c_h && bpp == c_bpp && flags == c_flags
+    if (cached && !sw_begin && !s_sw && w == c_w && h == c_h && bpp == c_bpp && flags == c_flags
         && getenv("PDK_MODE_CACHE")) {
         TRACE("SetVideoMode(%d,%d,%d,0x%x) - identical, reusing surface %p",
               w, h, bpp, flags, (void *)cached);
         return cached;
     }
 
-    TRACE("SetVideoMode(%d,%d,%d,0x%x)", w, h, bpp, flags);
-    SDL_Surface *s = real(w, h, bpp, flags);
+    sw_release();   // a new mode: the last screen goes, as sdl12-compat's own does
+    TRACE("SetVideoMode(%d,%d,%d,0x%x)", w, h, sw_begin ? 32 : bpp, flags);
+    SDL_Surface *s = real(w, h, sw_begin ? 32 : bpp, flags);
+    if (sw_begin) {
+        SDL_Surface *screen = s && sw_begin(asked_w, asked_h) ? sw_screen(asked_w, asked_h, bpp) : NULL;
+        if (!screen) {
+            TRACE("  -> no frame for the %dx%d software surface: upright after all", asked_w, asked_h);
+            s_sw_refused = 1;
+            s = SDL_SetVideoMode(orig_w, orig_h, orig_bpp, orig_flags);
+            s_sw_refused = 0;
+            return s;
+        }
+        s_sw = screen;
+        s_sw_missed = 0;
+        s_late_w = s_late_h = s_late_swaps = 0;   // no GL title's frame to wait for
+        s_late_surface = NULL;
+        set_frame_family(1);
+        pdkshim_mode_w = asked_w;
+        pdkshim_mode_h = asked_h;
+        pdkshim_mode_gl = 1;     // its touches go through the frame
+        cached = NULL;
+        TRACE("  -> drawing into its own %dx%d surface (%d bits), turned onto the card",
+              asked_w, asked_h, screen->format ? ((SDL_PixelFormat *)screen->format)->BitsPerPixel : 0);
+        return screen;
+    }
     if (!s && clamp_w > 0) {
         TRACE("SetVideoMode(%d,%d) failed, clamping to %dx%d", w, h, clamp_w, clamp_h);
         w = clamp_w;
@@ -1171,9 +1401,10 @@ void PDKSHIM_NotifyPaused(int paused)     { if (s_paused_cb)   s_paused_cb(pause
 // most do not check the result, so on a machine with no joystick they take NULL
 // back and segfault ("accel is null!" is EA's version of the message).
 //
-// Present one always-available 3-axis device reading level (all axes 0), which is
-// the neutral position for tilt steering. Real joysticks, if any are ever present,
-// take precedence. PDK_NO_VJOY disables this.
+// Present one always-available 3-axis device. Its axes are the device's own
+// accelerometer, through sensorfw (accel.c); without one they read level (all
+// 0), the neutral position for tilt steering. Real joysticks, if any are ever
+// present, take precedence. PDK_NO_VJOY disables this.
 
 #define VJOY_AXES 3
 static int   s_vjoy_opened;
@@ -1214,7 +1445,8 @@ void *SDL_JoystickOpen(int i)
     if (vjoy_active()) {
         if (i != 0) return NULL;
         s_vjoy_opened = 1;
-        TRACE("SDL_JoystickOpen(0) -> virtual accelerometer");
+        const int sensor = accel_open() == 0;
+        TRACE("SDL_JoystickOpen(0) -> virtual accelerometer (%s)", sensor ? "the device's" : "level");
         return s_vjoy_handle;
     }
     void *(*real)(int) = (void *(*)(int))dlsym(RTLD_NEXT, "SDL_JoystickOpen");
@@ -1238,15 +1470,20 @@ VJOY_PASSTHRU(int, SDL_JoystickNumHats,    (void *j), (j), 0)
 VJOY_PASSTHRU(int, SDL_JoystickNumBalls,   (void *j), (j), 0)
 VJOY_PASSTHRU(int, SDL_JoystickIndex,      (void *j), (j), 0)
 
-// Level device: no tilt on any axis. That is the neutral reading for tilt steering.
+// The newest reading of the device's accelerometer; level (0) until one came.
 short SDL_JoystickGetAxis(void *j, int axis)
 {
     if (!is_vjoy(j)) {
         short (*real)(void *, int) = (short (*)(void *, int))dlsym(RTLD_NEXT, "SDL_JoystickGetAxis");
         if (real) return real(j, axis);
     }
-    (void)axis;
-    return 0;
+    static int flips = -1;
+    if (flips < 0)
+        flips = (int)accel_flips(getenv("PDK_ACCEL_FLIP"));
+    struct accel_xyz r;
+    if (!accel_read(&r))
+        return 0;
+    return accel_axis(&r, axis, (unsigned)flips);
 }
 
 unsigned char SDL_JoystickGetButton(void *j, int b)
@@ -1280,7 +1517,7 @@ int SDL_JoystickOpened(int i)
 
 void SDL_JoystickClose(void *j)
 {
-    if (is_vjoy(j)) { s_vjoy_opened = 0; return; }
+    if (is_vjoy(j)) { s_vjoy_opened = 0; accel_close(); return; }
     void (*real)(void *) = (void (*)(void *))dlsym(RTLD_NEXT, "SDL_JoystickClose");
     if (real) real(j);
 }

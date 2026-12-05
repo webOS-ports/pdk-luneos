@@ -75,8 +75,9 @@ of 583 titles call `SDL_JoystickOpen`** and 213 read its axes; most never check 
 result, so with no joystick they take NULL back and segfault. EA's Sims prints
 `accel is null!` on the way down.
 
-The shim now presents one always-available three-axis device reading level. Real
-joysticks take precedence, `PDK_NO_VJOY` disables it.
+The shim now presents one always-available three-axis device. Its axes are
+the device's accelerometer through sensorfw, or level (0) where there is
+none. Real joysticks take precedence, `PDK_NO_VJOY` disables it.
 
 ### 2. Missing symbols — 25+ titles
 

@@ -82,6 +82,7 @@ typedef char GLchar;
 #define GL_LINK_STATUS                0x8B82
 #define GL_EXTENSIONS                 0x1F03
 #define GL_VERSION                    0x1F02
+#define GL_UNPACK_ALIGNMENT           0x0CF5
 
 static int verbose(void)
 {
@@ -93,14 +94,16 @@ static int verbose(void)
 // libGLESv2's (or libEGL's) own entry points, past this library's wrappers.
 // Never RTLD_DEFAULT: that finds the wrappers below first. SDL opens libEGL
 // for itself, out of the global scope, so look there too, without loading it.
+// And libGLESv2 the same way for a title that never links it: one that draws
+// into a software surface, whose frame the SDL shim keeps here.
 static void *next(const char *name)
 {
     void *p = dlsym(RTLD_NEXT, name);
-    if (!p && name[0] == 'e') {
-        void *egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_NOLOAD);
-        if (egl) {
-            p = dlsym(egl, name);
-            dlclose(egl);    // only the reference just taken: SDL keeps its own
+    if (!p) {
+        void *lib = dlopen(name[0] == 'e' ? "libEGL.so.1" : "libGLESv2.so.2", RTLD_LAZY | RTLD_NOLOAD);
+        if (lib) {
+            p = dlsym(lib, name);
+            dlclose(lib);    // only the reference just taken: SDL keeps its own
         }
     }
     if (!p && verbose())
@@ -140,6 +143,8 @@ static struct {
     void (*del_tex)(GLsizei, const GLuint *);
     void (*tex_image)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
     void (*tex_parami)(GLenum, GLenum, GLint);
+    void (*tex_sub_image)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
+    void (*pixel_store)(GLenum, GLint);
     GLuint (*create_shader)(GLenum);
     void (*shader_source)(GLuint, GLsizei, const GLchar *const *, const GLint *);
     void (*compile)(GLuint);
@@ -194,6 +199,8 @@ static int load_gl(void)
     NEXT(gl.del_tex, "glDeleteTextures");
     NEXT(gl.tex_image, "glTexImage2D");
     NEXT(gl.tex_parami, "glTexParameteri");
+    NEXT(gl.tex_sub_image, "glTexSubImage2D");
+    NEXT(gl.pixel_store, "glPixelStorei");
     NEXT(gl.create_shader, "glCreateShader");
     NEXT(gl.shader_source, "glShaderSource");
     NEXT(gl.compile, "glCompileShader");
@@ -218,7 +225,7 @@ static int load_gl(void)
            gl.fb_tex && gl.status && gl.getiv && gl.getfv && gl.get_string && gl.viewport &&
            gl.clear && gl.clear_color && gl.color_mask && gl.enable && gl.disable &&
            gl.is_enabled && gl.active_tex && gl.bind_tex && gl.gen_tex && gl.del_tex &&
-           gl.tex_image && gl.tex_parami && gl.create_shader && gl.shader_source && gl.compile &&
+           gl.tex_image && gl.tex_parami && gl.tex_sub_image && gl.pixel_store && gl.create_shader && gl.shader_source && gl.compile &&
            gl.get_shaderiv && gl.del_shader && gl.create_program && gl.attach && gl.bind_attrib &&
            gl.link && gl.get_programiv && gl.del_program && gl.use && gl.bind_buffer &&
            gl.attrib_ptr && gl.enable_attrib && gl.disable_attrib && gl.get_attribiv &&
@@ -486,6 +493,26 @@ EXPORT void pdk_gl2_present(void)
     gl.viewport(vp[0], vp[1], vp[2], vp[3]);
     for (size_t i = 0; i < sizeof(caps) / sizeof(caps[0]); i++)
         if (was[i]) gl.enable(caps[i]);
+}
+
+// The whole of the frame, from pixels: w x h packed RGBA, its bottom row first.
+// For a title that draws into a software surface, which the SDL shim hands
+// over this way at each flip; it draws nothing itself. Returns 1, or 0 when
+// there is no frame here or it is another size (nothing changed).
+int pdk_gl2_upload(const void *rgba, int w, int h);
+EXPORT int pdk_gl2_upload(const void *rgba, int w, int h)
+{
+    if (!rgba || !active_here() || w != off_w || h != off_h)
+        return 0;
+    GLint tex = 0, align = 4;
+    gl.getiv(GL_TEXTURE_BINDING_2D, &tex);
+    gl.getiv(GL_UNPACK_ALIGNMENT, &align);
+    gl.bind_tex(GL_TEXTURE_2D, off_tex);
+    gl.pixel_store(GL_UNPACK_ALIGNMENT, 4);     // RGBA rows: always a multiple of 4
+    gl.tex_sub_image(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    gl.pixel_store(GL_UNPACK_ALIGNMENT, align);
+    gl.bind_tex(GL_TEXTURE_2D, (GLuint)tex);
+    return 1;
 }
 
 // A touch at window point (wx, wy) in the title's frame, for the SDL shim.
