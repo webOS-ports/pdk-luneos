@@ -373,6 +373,55 @@ static uint8_t *s_sw_rgba;         // its pixels as the frame takes them
 static int s_sw_refused;           // set while a mode-set is retried without one
 static unsigned s_sw_missed;       // flips that reached no frame
 
+// The GL window's context, which the frame is drawn through. A title may flip
+// from a thread other than the one that set the mode (the Remote Desktop
+// Client draws and flips its screen from one of its own), and a GL context
+// can be current on one thread at a time. So the context is not kept on any
+// thread: each flip takes it on its own thread and lets it go again. Nothing
+// else in a software title uses it; the title itself knows of no GL.
+static void *s_sw_window, *s_sw_context;
+static struct {
+    void *(*cur_window)(void);
+    void *(*cur_context)(void);
+    int (*make_current)(void *, void *);
+} sdl2_gl;
+
+static int sdl2_gl_found(void)
+{
+    static int probed;
+    if (!probed) {
+        probed = 1;
+        void *sdl2 = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+        void *sym;
+        if (sdl2) {
+            sym = dlsym(sdl2, "SDL_GL_GetCurrentWindow");
+            memcpy(&sdl2_gl.cur_window, &sym, sizeof(sym));
+            sym = dlsym(sdl2, "SDL_GL_GetCurrentContext");
+            memcpy(&sdl2_gl.cur_context, &sym, sizeof(sym));
+            sym = dlsym(sdl2, "SDL_GL_MakeCurrent");
+            memcpy(&sdl2_gl.make_current, &sym, sizeof(sym));
+        }
+        if (!sdl2_gl.cur_window || !sdl2_gl.cur_context || !sdl2_gl.make_current)
+            TRACE("no SDL2 GL context calls: a software frame is drawn only by the thread that set the mode");
+    }
+    return sdl2_gl.cur_window && sdl2_gl.cur_context && sdl2_gl.make_current;
+}
+
+// The frame's context on this thread, unless another thread has it: the
+// upload then finds none, and the flip is not drawn.
+static void sw_take(void)
+{
+    if (s_sw_context && sdl2_gl_found())
+        (void)sdl2_gl.make_current(s_sw_window, s_sw_context);
+}
+
+// And let it go, so that another thread can take it.
+static void sw_let_go(void)
+{
+    if (s_sw_context && sdl2_gl_found() && sdl2_gl.cur_context() == s_sw_context)
+        (void)sdl2_gl.make_current(s_sw_window, NULL);
+}
+
 SDL_Surface *SDL_GetVideoSurface(void)
 {
     if (s_sw)
@@ -441,14 +490,17 @@ static void sw_present(void)
         f.palette = (const uint8_t *)pf->palette->colors;
         f.ncolors = pf->palette->ncolors;
     }
+    sw_take();
     if (!upload || swframe_rgba(&f, s->pixels, s->pitch, s->w, s->h, s_sw_rgba) < 0 ||
         !upload(s_sw_rgba, s->w, s->h)) {
-        // another thread's flip, without the GL context: not drawn
+        // no context to be had here (another thread is flipping): not drawn
         if (s_sw_missed++ == 0)
             TRACE("software frame: a flip reached no frame (%s)", upload ? "no context here" : "no libgles2frame");
+        sw_let_go();
         return;
     }
     SDL_GL_SwapBuffers();
+    sw_let_go();
 }
 
 int SDL_Flip(SDL_Surface *s)
@@ -686,7 +738,11 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         return cached;
     }
 
-    sw_release();   // a new mode: the last screen goes, as sdl12-compat's own does
+    // A new mode: the last screen goes, as sdl12-compat's own does. sdl12-compat
+    // finds the old window's context current on this thread, as it left it.
+    sw_take();
+    sw_release();
+    s_sw_window = s_sw_context = NULL;
     TRACE("SetVideoMode(%d,%d,%d,0x%x)", w, h, sw_begin ? 32 : bpp, flags);
     SDL_Surface *s = real(w, h, sw_begin ? 32 : bpp, flags);
     if (sw_begin) {
@@ -700,6 +756,14 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         }
         s_sw = screen;
         s_sw_missed = 0;
+        if (sdl2_gl_found()) {
+            s_sw_window = sdl2_gl.cur_window();
+            s_sw_context = sdl2_gl.cur_context();
+            if (s_sw_window && s_sw_context)
+                sw_let_go();      // for whichever thread flips first
+            else
+                s_sw_window = s_sw_context = NULL;
+        }
         s_late_w = s_late_h = s_late_swaps = 0;   // no GL title's frame to wait for
         s_late_surface = NULL;
         set_frame_family(1);

@@ -9,6 +9,7 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,8 +70,16 @@ int pdk_gl2_begin(int w, int h)
     gl2_h = h;
     return gl2_take;
 }
+int stub_ctx_here(void), stub_ctx_taken(void), stub_hold_ctx(int hold);
+extern int stub_mode_had_ctx;
+static int gl2_presents_no_ctx;          // presents on a thread without the context
 void pdk_gl2_present(void);
-void pdk_gl2_present(void) { gl2_presents++; }
+void pdk_gl2_present(void)
+{
+    gl2_presents++;
+    if (!stub_ctx_here())
+        gl2_presents_no_ctx++;
+}
 int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy);
 int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy)
 {
@@ -92,7 +101,7 @@ int pdk_gl2_upload(const void *rgba, int w, int h)
     gl2_up_h = h;
     memcpy(gl2_up_first, rgba, 4);
     memcpy(gl2_up_last, (const unsigned char *)rgba + ((size_t)w * (size_t)h - 1) * 4, 4);
-    return gl2_upload_ok;
+    return gl2_upload_ok && stub_ctx_here();     // libgles2frame's needs the context here
 }
 
 // sdl12-compat's surfaces and screen calls (sdl12_stub.c)
@@ -893,6 +902,75 @@ static void software_flip_without_frame(void)
     gl2_upload_ok = 0;
     CHECK(SDL_Flip((struct SDL_Surface *)s) == 0);
     CHECK(gl2_uploads == 1 && stub_swaps == 0 && gl2_presents == 0);
+    CHECK(!stub_ctx_taken());                             // let go all the same
+}
+
+// A flip from a thread other than the one that set the mode (the Remote
+// Desktop Client's) is drawn: the context is let go after the mode-set and
+// after each flip, and taken by whichever thread flips.
+static void *flip_elsewhere(void *s)
+{
+    const int flipped = SDL_Flip(s) == 0;
+    return (void *)(intptr_t)(flipped && !stub_ctx_here());
+}
+
+static int flipped_elsewhere(screen_surface *s)
+{
+    pthread_t t;
+    void *ok = NULL;
+    return pthread_create(&t, NULL, flip_elsewhere, s) == 0 && pthread_join(t, &ok) == 0 && ok;
+}
+
+static void software_flip_from_another_thread(void)
+{
+    screen_surface *s = turned_software_screen(1024, 768, 32, 0);
+    CHECK(s != NULL);
+    if (!s) return;
+    CHECK(!stub_ctx_taken());                             // let go after the mode-set
+    CHECK(flipped_elsewhere(s));
+    CHECK(gl2_uploads == 1 && stub_swaps == 1 && gl2_presents == 1);
+    CHECK(flipped_elsewhere(s));
+    CHECK(gl2_uploads == 2 && stub_swaps == 2);
+    CHECK(SDL_Flip((struct SDL_Surface *)s) == 0);       // and this thread's again
+    CHECK(gl2_uploads == 3 && stub_swaps == 3 && gl2_presents == 3);
+    CHECK(gl2_presents_no_ctx == 0);
+    CHECK(!stub_ctx_taken());
+}
+
+// While another thread has the context a flip draws nothing, and leaves it
+// to that thread.
+static void software_flip_while_context_held(void)
+{
+    screen_surface *s = turned_software_screen(1024, 768, 32, 0);
+    CHECK(s != NULL);
+    if (!s) return;
+    CHECK(stub_hold_ctx(1) == 0);
+    CHECK(flipped_elsewhere(s));
+    CHECK(stub_swaps == 0 && gl2_presents == 0);
+    CHECK(stub_ctx_here() && stub_ctx_taken());
+    CHECK(stub_hold_ctx(0) == 0);
+    CHECK(flipped_elsewhere(s));
+    CHECK(stub_swaps == 1 && gl2_presents_no_ctx == 0);
+}
+
+// A new mode-set finds the old window's context current on its thread, as
+// sdl12-compat left it.
+static void software_mode_set_takes_the_context_back(void)
+{
+    CHECK(turned_software_screen(1024, 768, 32, 0) != NULL);
+    CHECK(!stub_ctx_taken());
+    CHECK(turned_software_screen(1024, 768, 32, 0) != NULL);
+    CHECK(stub_mode_had_ctx == 1);
+    CHECK(!stub_ctx_taken());
+}
+
+// A GL title's context is its own: a second mode-set finds it still current.
+static void gl_mode_set_keeps_the_context(void)
+{
+    set_video_mode(SDL_OPENGL);
+    CHECK(stub_ctx_here());
+    CHECK(SDL_SetVideoMode(720, 1612, 32, SDL_OPENGL) != NULL);   // no reset between
+    CHECK(stub_mode_calls == 2 && stub_mode_had_ctx == 1 && stub_ctx_here());
 }
 
 // A change to the physical palette alone is made to the one the pixels are
@@ -1076,6 +1154,10 @@ int main(void)
                   software_frame_only_when_turned);
     failed += run("a declined frame leaves the title upright", software_frame_declined);
     failed += run("a new mode lets the last screen go", software_screen_let_go);
+    failed += run("a flip from another thread is drawn", software_flip_from_another_thread);
+    failed += run("a flip while another thread has the context is not", software_flip_while_context_held);
+    failed += run("a new mode-set takes the context back first", software_mode_set_takes_the_context_back);
+    failed += run("a GL title's mode-set keeps its context", gl_mode_set_keeps_the_context);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

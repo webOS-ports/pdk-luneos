@@ -3,6 +3,7 @@
 // the shim, so that its SDL_SetVideoMode is the one the shim's RTLD_NEXT finds
 // (sdl12-compat's, on a device). It records what reached it.
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,15 @@ uint32_t stub_mode_flags;
 int stub_mode_calls;
 int stub_mode_w, stub_mode_h;   // the size of the last mode asked for
 int stub_mode_fail;             // how many mode-sets to fail before succeeding
+
+// The GL window's one context, which one thread at a time may have current, as
+// with EGL (a second thread's eglMakeCurrent fails with EGL_BAD_ACCESS).
+static char stub_window, stub_context;
+static pthread_mutex_t stub_ctx_lock = PTHREAD_MUTEX_INITIALIZER;
+static int stub_ctx_owned;                   // some thread has it current
+static _Thread_local int stub_ctx_mine;      // this thread has it current
+int stub_mode_had_ctx;          // the context was this thread's when a mode-set came
+int stub_make_current_calls;
 
 // the shim calls this through a pointer of its own type, which clang's
 // -fsanitize=function checks, so the type is the same (and stays incomplete)
@@ -30,6 +40,52 @@ void stub_reset(void)
     stub_mode_calls = 0;
     stub_mode_w = stub_mode_h = 0;
     stub_mode_fail = 0;
+    stub_mode_had_ctx = 0;
+    stub_make_current_calls = 0;
+    pthread_mutex_lock(&stub_ctx_lock);
+    stub_ctx_owned = 0;
+    pthread_mutex_unlock(&stub_ctx_lock);
+    stub_ctx_mine = 0;
+}
+
+void *SDL_GL_GetCurrentWindow(void) { return stub_ctx_mine ? &stub_window : NULL; }
+void *SDL_GL_GetCurrentContext(void) { return stub_ctx_mine ? &stub_context : NULL; }
+
+// SDL2's: ctx NULL lets this thread's context go, whatever the window (NULL
+// too); another thread's is refused.
+int SDL_GL_MakeCurrent(void *window, void *ctx)
+{
+    stub_make_current_calls++;
+    if (ctx && (window != &stub_window || ctx != &stub_context))
+        return -1;
+    pthread_mutex_lock(&stub_ctx_lock);
+    int r = 0;
+    if (!ctx) {
+        if (stub_ctx_mine)
+            stub_ctx_owned = 0;
+        stub_ctx_mine = 0;
+    } else if (!stub_ctx_mine) {
+        if (stub_ctx_owned)
+            r = -1;
+        else
+            stub_ctx_owned = stub_ctx_mine = 1;
+    }
+    pthread_mutex_unlock(&stub_ctx_lock);
+    return r;
+}
+
+// For the tests: hold the context on this thread (another thread's, as far as
+// a flip elsewhere can tell), or let it go.
+int stub_hold_ctx(int hold) { return SDL_GL_MakeCurrent(&stub_window, hold ? &stub_context : NULL); }
+
+// For the tests: whether this thread has the context, whether any has.
+int stub_ctx_here(void) { return stub_ctx_mine; }
+int stub_ctx_taken(void)
+{
+    pthread_mutex_lock(&stub_ctx_lock);
+    const int r = stub_ctx_owned;
+    pthread_mutex_unlock(&stub_ctx_lock);
+    return r;
 }
 
 // SDL2's, reached through the shim's dlopen handle; also SDL 1.2's, which the
@@ -58,9 +114,17 @@ struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     stub_mode_calls++;
     stub_mode_w = w;
     stub_mode_h = h;
+    stub_mode_had_ctx = stub_ctx_mine;
     if (stub_mode_fail > 0) {
         stub_mode_fail--;
         return NULL;
+    }
+    // sdl12-compat makes a GL window's new context current on the thread that
+    // set the mode (the old one went with the old window)
+    if (flags & 0x2) {                      // SDL_OPENGL
+        pthread_mutex_lock(&stub_ctx_lock);
+        stub_ctx_owned = stub_ctx_mine = 1;
+        pthread_mutex_unlock(&stub_ctx_lock);
     }
     return (struct SDL_Surface *)surface;
 }

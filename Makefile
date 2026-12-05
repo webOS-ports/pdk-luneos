@@ -241,7 +241,7 @@ $(OUT)/test_cinema_stub: tests/test_cinema_stub.c src/sdl_cinema_stub.c | $(OUT)
 # SDL2, in its own directory so the stub's name cannot be mistaken for SDL2.
 $(OUT)/shimtest/libSDL2-2.0.so.0: tests/sdl2_stub.c | $(OUT)
 	mkdir -p $(OUT)/shimtest
-	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libSDL2-2.0.so.0 -o $@ $<
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -pthread -Wl,-soname,libSDL2-2.0.so.0 -o $@ $<
 
 $(OUT)/shimtest/libsdlshim.so: src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c src/swframe.c \
                                src/present_geom.h src/palm_glattr.h src/accel.h src/swframe.h | $(OUT)
@@ -275,7 +275,7 @@ $(OUT)/shimtest/gl1local/libGLES_CM.so: tests/gl1_local_stub.c | $(OUT)
 $(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so \
                       $(OUT)/shimtest/libSDL2-2.0.so.0 $(OUT)/shimtest/libgl1stub.so \
                       $(OUT)/shimtest/gl1local/libGLES_CM.so $(OUT)/acceltest/libdbus-1.so.3
-	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_sdl_shim.c \
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -pthread -o $@ tests/test_sdl_shim.c \
 	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so $(OUT)/shimtest/libSDL2-2.0.so.0 \
 	    -ldl -Wl,-rpath,'$$ORIGIN/shimtest'
 
