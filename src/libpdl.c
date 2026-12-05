@@ -26,6 +26,10 @@
 #include <limits.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/socket.h>
+#include <ifaddrs.h>
+#include <dlfcn.h>
+#include <errno.h>
 
 #include "present_geom.h"
 
@@ -110,12 +114,13 @@ static PDL_Err copy_out(const char *value, char *buffer, int bufferLen)
 {
     if (!buffer || bufferLen <= 0) return PDL_INVALIDPARAMETER;
     if (!value) { buffer[0] = '\0'; return PDL_EOTHER; }
-    if ((int)strlen(value) + 1 > bufferLen) {
-        snprintf(buffer, (size_t)bufferLen, "%s", value);
-        return PDL_BUFFERTOOSMALL;
-    }
-    strcpy(buffer, value);
-    return PDL_NOERROR;
+    size_t len = strlen(value), room = (size_t)bufferLen;
+    // as much as fits, always terminated (memcpy, as GCC flags a snprintf
+    // that truncates on purpose)
+    size_t n = len < room ? len : room - 1;
+    memcpy(buffer, value, n);
+    buffer[n] = '\0';
+    return len < room ? PDL_NOERROR : PDL_BUFFERTOOSMALL;
 }
 
 // Pull a value out of LuneOS's systemprefs.db. It is a SQLite file, but the rows we
@@ -416,7 +421,16 @@ PDL_Err PDL_GetAppinfoValue(const char *name, char *buffer, int bufferLen)
 PDL_Err PDL_GetCallingPath(char *buffer, int bufferLen)
 {
     const char *dir = app_dir();
-    return dir ? copy_out(dir, buffer, bufferLen) : PDL_EOTHER;
+    if (!dir) return PDL_EOTHER;
+    // with a trailing slash: games append to it directly. Quell formats
+    // "%sassets/%s/%s", and without the slash looked for
+    // .../com.fallentreegames.quellhdassets/..., found no texture and retried
+    // it for ever, writing gigabytes of log and never opening a window. Games
+    // that add their own slash get "//", which is the same path.
+    char path[PATH_MAX + 1];
+    size_t n = strlen(dir);
+    snprintf(path, sizeof(path), "%s%s", dir, (n && dir[n - 1] == '/') ? "" : "/");
+    return copy_out(path, buffer, bufferLen);
 }
 
 const char *PDL_GetKeyName(PDL_key Key)
@@ -526,8 +540,13 @@ PDL_Err PDL_LaunchEmailTo(const char *Subject, const char *Body,
 
 PDL_Err PDL_NotifyMusicPlaying(PDL_bool MusicPlaying)
 {
-    if (!MusicPlaying) return PDL_NOERROR;
-    ls_call("palm://com.palm.mediad/service/pauseAllMediaPlayback", "{}");
+    // only when the music starts: Quell says so every frame, and each call
+    // forks the game to run luna-send, which held it to a few frames a second
+    static int playing;
+    int was = playing;
+    playing = MusicPlaying ? 1 : 0;
+    if (playing && !was)
+        ls_call("palm://com.palm.mediad/service/pauseAllMediaPlayback", "{}");
     return PDL_NOERROR;
 }
 
@@ -781,4 +800,32 @@ int PDLNet_Get_Info(const char *interfaceName, int *info)
     if (!*interfaceName)  return PDLNET_ERR_EMPTY_NAME;
     if (info) { info[0] = 0; info[1] = 0; info[2] = 0; }   // no interface info here
     return PDL_NOERROR;
+}
+
+// ----------------------------------------------------------- getifaddrs
+// Titles walk the interface list reading each ifa_addr->sa_family without
+// checking ifa_addr, which glibc leaves NULL for an interface with no
+// address of any kind. A phone has plenty of those (the BraX3's modem
+// interfaces ccmni0-20, dummy0, the tunnels), and Radiant Defense and Robotek
+// HD dereferenced the first one at start. Such an entry gets an address of
+// family AF_UNSPEC here, which a title looking for AF_INET passes over.
+// libpdl comes before libc in their link order, so this is the one they call.
+// glibc's freeifaddrs() frees the list as one block, never ifa_addr alone.
+int getifaddrs(struct ifaddrs **ifap)
+{
+    static int (*real)(struct ifaddrs **);
+    int (*fn)(struct ifaddrs **) = __atomic_load_n(&real, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        void *sym = dlsym(RTLD_NEXT, "getifaddrs");
+        memcpy(&fn, &sym, sizeof(fn));
+        if (!fn) { errno = ENOSYS; return -1; }
+        __atomic_store_n(&real, fn, __ATOMIC_RELEASE);
+    }
+    const int r = fn(ifap);
+    if (r == 0 && ifap) {
+        static struct sockaddr none;  // all zero: sa_family AF_UNSPEC
+        for (struct ifaddrs *i = *ifap; i; i = i->ifa_next)
+            if (!i->ifa_addr) i->ifa_addr = &none;
+    }
+    return r;
 }

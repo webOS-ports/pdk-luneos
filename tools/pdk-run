@@ -6,11 +6,61 @@
 # Installed apps call this from their pdk-launch wrapper. Everything the games
 # need that differs from a normal native app is set here.
 
+# sam hands a title its launch parameters as one JSON argument, with its own
+# bookkeeping added: {"event":"launch","displayAffinity":0,"appId":...,
+# "reason":...,"nid":...,"@system_native_app":true}. Titles read that argument
+# as their own: Flight Control quits on "Invalid cmd line option", aghd takes it
+# for its language folder. Drop sam's keys; if nothing is left, the title gets
+# no argument. Only members of the outer object are dropped: the scan below
+# skips strings and counts brackets, so a title's own nested "event" stays.
+# Anything that is not an object is passed as it came.
+launch_args() {
+    printf '%s' "$1" | awk -v drop=' event displayAffinity appId reason nid @system_native_app ' '
+    { s = s (NR > 1 ? "\n" : "") $0 }
+    END {
+        n = length(s); i = 1
+        while (i <= n && substr(s, i, 1) ~ /[ \t\n\r]/) i++
+        e = n
+        while (e >= i && substr(s, e, 1) ~ /[ \t\n\r]/) e--
+        if (substr(s, i, 1) != "{" || substr(s, e, 1) != "}") { print s; exit }
+        # split the members of the outer object at its own commas
+        depth = 0; str = 0; esc = 0; m = 0; cur = ""
+        for (j = i + 1; j < e; j++) {
+            c = substr(s, j, 1)
+            if (str) {
+                if (esc) esc = 0; else if (c == "\\") esc = 1; else if (c == "\"") str = 0
+            } else if (c == "\"") str = 1
+            else if (c == "{" || c == "[") depth++
+            else if (c == "}" || c == "]") depth--
+            else if (c == "," && depth == 0) { mem[++m] = cur; cur = ""; continue }
+            cur = cur c
+        }
+        if (cur ~ /[^ \t\n\r]/) mem[++m] = cur
+        out = ""
+        for (k = 1; k <= m; k++) {
+            key = mem[k]
+            sub(/^[ \t\n\r]*"/, "", key)
+            sub(/".*/, "", key)
+            if (index(drop, " " key " ")) continue
+            t = mem[k]
+            sub(/^[ \t\n\r]+/, "", t); sub(/[ \t\n\r]+$/, "", t)
+            out = out (out == "" ? "" : ",") t
+        }
+        if (out != "") print "{" out "}"
+    }'
+}
+if [ "$1" = --launch-args ]; then launch_args "$2"; exit 0; fi
+
 PDK=${PDK_PREFIX:-/opt/pdk}
 SYSROOT=${PDK_SYSROOT:-$PDK/sysroot}
 APPDIR="$1"
 BIN="$2"
 shift 2 2>/dev/null || true   # anything left is for the game itself
+if [ $# = 1 ]; then
+    args=$(launch_args "$1")
+    if [ -n "$args" ]; then set -- "$args"; else set --; fi
+    unset args
+fi
 
 [ -n "$APPDIR" ] && [ -n "$BIN" ] || { echo "usage: pdk-run <appdir> <binary>" >&2; exit 2; }
 
@@ -161,8 +211,51 @@ export PDK_APP_DIR="$APPDIR"
 # titles, 701 on the TouchPad ones. The SDL shim gives a title the screen of
 # the one device it was made for, whatever mode it asks for (Driver HD asks
 # for 1024x768 and draws only a 320x480 layout). Most titles have no such file.
+# A title whose file lists more screens than it draws for is named here:
+# Audioscape lists every device, TouchPad included, and draws a 320x480
+# layout; given the panel it drew that into one corner.
+if [ -z "$PDK_DEVICES" ]; then
+    case "${APPDIR%/}" in
+    */com.thing10.audioscape) PDK_DEVICES=101 ;;
+    esac
+fi
 if [ -z "$PDK_DEVICES" ] && [ -f "$APPDIR/metadata.json" ]; then
     PDK_DEVICES=$(tr -d ' \n' < "$APPDIR/metadata.json" | sed -n 's/.*"devices":\[\([0-9,]*\)\].*/\1/p')
+fi
+# Titles without that file that were made for the Pre: they ask for the
+# native screen (0x0) and draw a 320x480 layout into whatever they get, one
+# corner of the BraX3's panel. Thomas Schoeps' three lay out a 320-wide screen
+# and hit-test touches in it, so on the panel every touch missed its button.
+# Sparkle and Sparkle Lite drew their story screen in a small oval. Piano
+# sets a video mode only when PDL_GetScreenMetrics says 480 or 400 high, the
+# Pre's or the Pixi's, and on the panel ran without ever opening a window.
+# Rednecks vs Aliens drew its menu to fill the panel but hit-tested touches
+# elsewhere, so its buttons did not answer.
+# Each checked on the BraX3 to fill the panel when given the Pre's screen.
+if [ -z "$PDK_DEVICES" ]; then
+    case "${APPDIR%/}" in
+    */com.eclecticdesignstudio.hoops | */com.natenai.app.artofglow | \
+    */com.natenai.app.glowhockeyfree | */com.fallentreegames.quell | \
+    */com.dynaptic.lopan | */com.shortwaystudios.hypnotoad | \
+    */de.draegerit.app.saberultimate | */com.simplefun.officebasketball | \
+    */com.thomasschoeps.app.bubbbles | */com.thomasschoeps.app.hitthedots | \
+    */com.thomasschoeps.app.superjump | */com.10tons.app.sparkle | \
+    */com.10tons.app.sparkle-lite | */com.godarderik.piano | \
+    */com.remixmonkey.rva1)
+        PDK_DEVICES=101 ;;
+    esac
+fi
+# And ones made for the TouchPad, which ask for the native screen too and lay
+# out a landscape 1024x768 one in whatever they get: on the BraX3's portrait
+# panel Supersonic HD drew its menu cut off at both sides, Bug Village its
+# title in a box, and Fieldrunners its menu and map letterboxed small. Given
+# the TouchPad's screen each fills the panel, turned, and plays.
+if [ -z "$PDK_DEVICES" ]; then
+    case "${APPDIR%/}" in
+    */com.kuuasema.supersonichd | */com.glu.app.bugvillage | \
+    */com.subatomicstudios.fieldrunners)
+        PDK_DEVICES=701 ;;
+    esac
 fi
 export PDK_DEVICES
 
@@ -312,7 +405,27 @@ case "$NATIVE_OK" in
         # 22.3 libEGL_mesa instead and quietly put us back on llvmpipe.
         [ -z "$__EGL_VENDOR_LIBRARY_DIRS" ] && [ -d "$SYSROOT/usr/share/glvnd/egl_vendor.d" ] && \
             export __EGL_VENDOR_LIBRARY_DIRS="$SYSROOT/usr/share/glvnd/egl_vendor.d"
-        [ -n "$PDK_PRELOAD" ] && export LD_PRELOAD="$PDK_PRELOAD"
+        # ARMv8 cores run 32-bit code without VFP short vectors, and say nothing:
+        # the vector matrix routines of Gameloft's titles each compute one element
+        # in four, and Asphalt 5 draws nothing. libvfpvec runs those routines in
+        # software, and only where the CPU dropped short vectors (see vfpvec.h).
+        VFPVEC=
+        [ -f "$SYSROOT/usr/lib/libvfpvec.so" ] && [ "$PDK_VFPVEC" != 0 ] && \
+            VFPVEC="$SYSROOT/usr/lib/libvfpvec.so"
+        # A GLES 2 title gets its frame scaled to the card by libgles2frame, as
+        # a GLES 1 title gets it from libGLES_CM; its wrappers must come before
+        # libGLESv2's, so it is preloaded (inert until the SDL shim starts it).
+        GLES2FRAME=
+        [ -f "$SYSROOT/usr/lib/libgles2frame.so" ] && GLES2FRAME="$SYSROOT/usr/lib/libgles2frame.so"
+        PRELOAD="$VFPVEC${VFPVEC:+${GLES2FRAME:+:}}$GLES2FRAME"
+        # libtitlefix makes one-word fixes to the few titles whose own code
+        # fails on any device (Action Racing 3D), after checking that the
+        # binary is the very build each was worked out for; in any other title
+        # it does nothing.
+        [ -f "$SYSROOT/usr/lib/libtitlefix.so" ] && \
+            PRELOAD="$PRELOAD${PRELOAD:+:}$SYSROOT/usr/lib/libtitlefix.so"
+        PRELOAD="$PRELOAD${PRELOAD:+${PDK_PRELOAD:+:}}$PDK_PRELOAD"
+        [ -n "$PRELOAD" ] && export LD_PRELOAD="$PRELOAD"
         # Exec the game itself where its own interpreter, /lib/ld-linux.so.3,
         # is this loader. Run as "loader ./game", /proc/self/exe is the loader,
         # and engines that find their data from it look beside the loader:

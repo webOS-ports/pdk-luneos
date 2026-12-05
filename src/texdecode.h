@@ -13,6 +13,8 @@
 #define TEX_ATC_RGBA_INTERPOLATED_ALPHA 0x87EEu // GL_ATC_RGBA_INTERPOLATED_ALPHA_AMD
 #define TEX_PVRTC_RGB_4BPP             0x8C00u  // GL_COMPRESSED_RGB_PVRTC_4BPPV1_IMG
 #define TEX_PVRTC_RGBA_4BPP            0x8C02u  // GL_COMPRESSED_RGBA_PVRTC_4BPPV1_IMG
+#define TEX_PVRTC_RGB_2BPP             0x8C01u  // GL_COMPRESSED_RGB_PVRTC_2BPPV1_IMG
+#define TEX_PVRTC_RGBA_2BPP            0x8C03u  // GL_COMPRESSED_RGBA_PVRTC_2BPPV1_IMG
 
 // Whether texdecode_rgba() decodes this format.
 int texdecode_supported(uint32_t format);
@@ -26,5 +28,15 @@ size_t texdecode_size(uint32_t format, int w, int h);
 // (out untouched) for an unsupported format, a bad size or too little data.
 int texdecode_rgba(uint32_t format, int w, int h, const void *src, size_t srclen,
                    uint8_t *out);
+
+// The extension names under which the Palm GPUs offered these formats, which
+// titles look for before they choose how to load their art.
+#define TEX_EXT_PVRTC "GL_IMG_texture_compression_pvrtc"
+#define TEX_EXT_ATC   "GL_AMD_compressed_ATC_texture"
+
+// have, a GL_EXTENSIONS string, with TEX_EXT_PVRTC and TEX_EXT_ATC added where
+// it lacks them, in a buffer from malloc(). NULL when it has both (or have is
+// NULL, or there is no memory): then have itself is the answer.
+char *texdecode_extensions(const char *have);
 
 #endif

@@ -58,8 +58,67 @@ static int   s_pause_ui       = 0;
 
 // The mode the game last asked for. Mouse coordinates arrive from sdl12-compat in
 // window pixels and have to be mapped back into this space; see scale_mouse().
+// Only a GL title's: sdl12-compat scales a software surface itself, and maps
+// the pointer into it.
+extern int pdkshim_mode_w, pdkshim_mode_h, pdkshim_mode_gl;  // the tests read them
 int pdkshim_mode_w;
 int pdkshim_mode_h;
+int pdkshim_mode_gl;
+
+// Which GLES shim draws a GL title's frame: GLES 1's (libGLES_CM, pdk_gl_*) or,
+// for a GLES 2 title, libgles2frame's (pdk_gl2_*), in bit 0. Set at each GL
+// mode-set, and when a frame is begun after it (late_begin), with a count above
+// that bit so that what was looked up for the frame before is looked up again.
+static int s_frame_state;
+
+static int frame_state(void)
+{
+    return __atomic_load_n(&s_frame_state, __ATOMIC_ACQUIRE);
+}
+
+static int frame_family(void)
+{
+    return frame_state() & 1;
+}
+
+static void set_frame_family(int gl2)
+{
+    __atomic_store_n(&s_frame_state, ((frame_state() >> 1) + 1) << 1 | (gl2 ? 1 : 0),
+                     __ATOMIC_RELEASE);
+}
+
+// A GL mode-set whose frame waits for the GLES 1 shim (see late_begin): the
+// size asked for, the surface given, and how many swaps it has been looked for.
+static int s_late_w, s_late_h, s_late_swaps;
+static struct SDL_Surface *s_late_surface;
+
+// The GLES 1 shim (our libGLES_CM.so) when it is loaded, or NULL. A title that
+// gets its GL through a library it dlopens without RTLD_GLOBAL has the shim
+// loaded but outside the global scope, where RTLD_DEFAULT does not look:
+// Xash3D's renderer, whose frame was never begun nor its touches mapped.
+static void *gles1_handle(void)
+{
+    static void *shim;          // once found it stays: nothing unloads it
+    if (!shim)
+        shim = dlopen("libGLES_CM.so", RTLD_LAZY | RTLD_NOLOAD);
+    return shim;
+}
+
+// A symbol of the GLES 1 shim, wherever it was loaded, or NULL. Its own first,
+// so that a frame is begun, presented and mapped by the one library.
+static void *gles1_sym(const char *name)
+{
+    void *p = gles1_handle() ? dlsym(gles1_handle(), name) : NULL;
+    return p ? p : dlsym(RTLD_DEFAULT, name);
+}
+
+// That shim's function `what` (begin, present, map_point, frame_size), or NULL.
+static void *frame_fn(const char *what)
+{
+    char name[32];
+    snprintf(name, sizeof(name), "%s%s", frame_family() ? "pdk_gl2_" : "pdk_gl_", what);
+    return frame_family() ? dlsym(RTLD_DEFAULT, name) : gles1_sym(name);
+}
 
 static void (*s_resize_cb)(int, int);
 static void (*s_activate_cb)(int);
@@ -99,6 +158,37 @@ int SDL_GLES_LoadLibrary(const char *path)
 {
     TRACE("SDL_GLES_LoadLibrary(%s)", path ? path : "(default)");
     return SDL_GL_LoadLibrary(path);
+}
+
+// Whether p is in the same object as q.
+static int same_object(void *p, void *q)
+{
+    Dl_info a, b;
+    return p && q && dladdr(p, &a) && dladdr(q, &b) && a.dli_fbase == b.dli_fbase;
+}
+
+// A title that takes its GL functions from SDL_GL_GetProcAddress (Xash3D) gets
+// the GL library's own, past the GLES shims a title linking them gets: no
+// viewport scaling, no frame of its own. It gets the shims' wrappers here
+// instead, the GLES 1 shim's first, as a title linking libGLES_CM would.
+// Only those: any other name is SDL's to give.
+void *SDL_GL_GetProcAddress(const char *proc)
+{
+    static void *(*real)(const char *);
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_GL_GetProcAddress");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    if (proc && strncmp(proc, "gl", 2) == 0) {
+        void *gl1 = gles1_sym("pdk_gl_present");
+        void *p = gles1_handle() ? dlsym(gles1_handle(), proc) : NULL;
+        if (same_object(p, gl1))
+            return p;
+        p = dlsym(RTLD_DEFAULT, proc);
+        if (same_object(p, gl1) || same_object(p, dlsym(RTLD_DEFAULT, "pdk_gl2_present")))
+            return p;
+    }
+    return real ? real(proc) : NULL;
 }
 
 void *SDL_GLES_GetProcAddress(const char *proc)
@@ -227,6 +317,18 @@ static void request_gles_renderer(void)
     TRACE("software surface: OpenGL ES 2.0, renderer %s", getenv("SDL_RENDER_DRIVER"));
 }
 
+// What the title asked for, which is what it draws into once it has a frame of
+// its own; a GL surface has no pixels, so only the size it reports changes.
+static void own_size(SDL_Surface *s, int w, int h)
+{
+    s->w = w;
+    s->h = h;
+    s->clip_rect.x = 0;
+    s->clip_rect.y = 0;
+    s->clip_rect.w = (uint16_t)w;
+    s->clip_rect.h = (uint16_t)h;
+}
+
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 {
     static setvideomode_fn real;
@@ -253,12 +355,21 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     // card at one scale. It gets its own mode then, unclamped: Driver HD asks for
     // 1024x768, and given the clamped 720x1612 it falls back to a 320x480 layout
     // in one corner. The window itself is made fullscreen so it fills the card.
-    int (*gl_begin)(int, int) = NULL;
+    // A GLES 2 title, which never loads libGLES_CM, gets the same from
+    // libgles2frame (pdk_gl2_begin), which pdk-run preloads.
+    int (*gl_begin)(int, int) = NULL, (*gl2_begin)(int, int) = NULL;
     if ((flags & SDL_OPENGL) && !getenv("PDK_GL_NO_OFFSCREEN")) {
-        void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_begin");
+        void *sym = gles1_sym("pdk_gl_begin");
         memcpy(&gl_begin, &sym, sizeof(gl_begin));
+        sym = dlsym(RTLD_DEFAULT, "pdk_gl2_begin");
+        memcpy(&gl2_begin, &sym, sizeof(gl2_begin));
+        TRACE("SetVideoMode: GL frames: GLES 1 %s, GLES 2 %s", gl_begin ? "found" : "not loaded",
+              gl2_begin ? "found" : "not loaded");
+        if (!gl_begin)
+            gl_begin = gl2_begin;
     }
     int asked_w, asked_h;
+    int clamp_w = 0, clamp_h = 0;  // the panel, should an oversized mode fail
 
     {
         int sw = 0, sh = 0;
@@ -267,16 +378,24 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         // On webOS, 0 width/height meant "give me the native resolution". Stock
         // SDL 1.2 has no such convention and sdl12-compat passes it through to
         // SDL2, which cannot create a 0x0 window - so resolve it here.
+        // A software title made for one device gets that device's screen, as a GL
+        // title does below: Hypnotoad asks for 0x0 and draws a Pre's 320x480 into
+        // whatever it is given, so given the panel it filled one corner of it.
         if (w <= 0 || h <= 0) {
-            TRACE("SetVideoMode: native-resolution request (%dx%d) -> %dx%d", w, h, sw, sh);
             w = sw;
             h = sh;
+            if (!gl_begin)
+                present_device_screen(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h);
+            TRACE("SetVideoMode: native-resolution request -> %dx%d", w, h);
         }
 
         // Some titles then ask for a mode larger than the panel (Make a Scene asks
         // for 1920x1080 on a 1024x768 screen). Palm's SDL clamped to the device;
-        // SDL2 fails the request and returns NULL, and callers that do not check
-        // dereference it and die. Clamp so they get a usable surface instead.
+        // SDL2 fails such a window and returns NULL, and callers that do not check
+        // dereference it and die. A software surface gets fullscreen instead, so
+        // sdl12-compat scales the whole of it down to the panel; a 720x1612
+        // surface clamped from 800x600 held the title's layout with its right
+        // edge cut off (Anagramarama HD). The clamp stays for when that fails.
         if (gl_begin) {
             const int rw = w, rh = h;
             present_palm_frame(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h);
@@ -298,9 +417,10 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
             w = sw;
             h = sh;
         } else if (!getenv("PDK_NO_CLAMP") && sw > 0 && sh > 0 && (w > sw || h > sh)) {
-            TRACE("SetVideoMode: clamping oversized %dx%d -> %dx%d", w, h, sw, sh);
-            w = sw;
-            h = sh;
+            TRACE("SetVideoMode: oversized %dx%d, scaled down to %dx%d (fullscreen)", w, h, sw, sh);
+            flags |= SDL_FULLSCREEN;
+            clamp_w = sw;
+            clamp_h = sh;
         }
 
         // And the opposite case: a title that hardcodes a Palm-era mode (Monopoly
@@ -336,10 +456,10 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
             setenv("PDK_GL_MODE_HEIGHT", buf, 1);
         }
 
-        // Also kept in-process for scale_mouse(), which needs it for every title
-        // rather than only the GL ones.
+        // Also kept in-process for scale_mouse().
         pdkshim_mode_w = w;
         pdkshim_mode_h = h;
+        pdkshim_mode_gl = (flags & SDL_OPENGL) != 0;
     }
     if (bpp <= 0)
         bpp = 32;
@@ -361,19 +481,35 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 
     TRACE("SetVideoMode(%d,%d,%d,0x%x)", w, h, bpp, flags);
     SDL_Surface *s = real(w, h, bpp, flags);
+    if (!s && clamp_w > 0) {
+        TRACE("SetVideoMode(%d,%d) failed, clamping to %dx%d", w, h, clamp_w, clamp_h);
+        w = clamp_w;
+        h = clamp_h;
+        pdkshim_mode_w = w;
+        pdkshim_mode_h = h;
+        s = real(w, h, bpp, flags);
+    }
+    s_late_w = s_late_h = s_late_swaps = 0;
+    s_late_surface = NULL;
     if (gl_begin && s) {
-        if (gl_begin(asked_w, asked_h)) {
-            // what the title asked for, which is what it draws into; a GL surface
-            // has no pixels, so only the size it reports changes
-            s->w = asked_w;
-            s->h = asked_h;
-            s->clip_rect.x = 0;
-            s->clip_rect.y = 0;
-            s->clip_rect.w = (uint16_t)asked_w;
-            s->clip_rect.h = (uint16_t)asked_h;
+        // A title that links libGLES_CM may still draw with GLES 2 (NME's
+        // engine links both): the GLES 1 shim then declines, and GLES 2's takes it.
+        const int gl1_loaded = gl_begin != gl2_begin;
+        int framed = gl_begin(asked_w, asked_h);
+        int gl2 = framed && gl_begin == gl2_begin;
+        if (!framed && gl2_begin && gl_begin != gl2_begin)
+            framed = gl2 = gl2_begin(asked_w, asked_h);
+        set_frame_family(gl2);
+        if (framed) {
+            own_size(s, asked_w, asked_h);
             TRACE("  -> drawing into its own %dx%d framebuffer", asked_w, asked_h);
         } else {
             TRACE("  -> no framebuffer of its own: viewport scaling of %dx%d", asked_w, asked_h);
+            if (!gl1_loaded) {
+                s_late_w = asked_w;
+                s_late_h = asked_h;
+                s_late_surface = s;
+            }
         }
         // Either way the title's own size is what touches map to and, without a
         // framebuffer of its own, what the GLES shim scales viewports from.
@@ -408,6 +544,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 
 #define SDL12_VIDEORESIZE 16
 // SDL 1.2's SDL_EventType, for the input trace below.
+#define SDL12_ACTIVEEVENT      1
 #define SDL12_KEYDOWN          2
 #define SDL12_KEYUP            3
 #define SDL12_MOUSEMOTION      4
@@ -453,7 +590,11 @@ static void trace_event(const void *ev, const char *from)
         const unsigned char *b = ev;
         unsigned x = (unsigned)b[4] | ((unsigned)b[5] << 8);
         unsigned y = (unsigned)b[6] | ((unsigned)b[7] << 8);
-        TRACE("%s: type=%u at %u,%u", from, type, x, y);
+        TRACE("%s: type=%u at %u,%u which=%u button=%u", from, type, x, y, b[1], b[2]);
+        seen++;
+    } else if (type == SDL12_ACTIVEEVENT) {
+        const unsigned char *b = ev;
+        TRACE("%s: active gain=%u state=0x%x", from, b[1], b[2]);
         seen++;
     } else if (type == SDL12_KEYDOWN || type == SDL12_KEYUP) {
         TRACE("%s: key event type=%u", from, type);
@@ -479,6 +620,14 @@ static void fix_event_coords(void *ev)
         type != SDL12_MOUSEBUTTONUP)
         return;
 
+    // "which": Palm's SDL put the finger number here, 0 for the first finger,
+    // and Gameloft titles (Hero of Sparta, N.O.V.A.) index their touch slots
+    // with it. sdl12-compat copies SDL2's mouse id instead, and for a touch that
+    // is SDL_TOUCH_MOUSEID (-1), so button events arrive as finger 255 and
+    // those games drop every press. Only one pointer gets through sdl12-compat,
+    // so it is always the first finger.
+    b[1] = 0;
+
     int x = 0, y = 0;
     if (!scale_mouse(&x, &y)) return;
 
@@ -487,10 +636,10 @@ static void fix_event_coords(void *ev)
         // move by the distance the game expects.
         int sw = 0, sh = 0;
         static int (*frame_size)(int *, int *);
-        static int frame_probed;
-        if (!frame_probed) {
-            frame_probed = 1;
-            void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_frame_size");
+        static int frame_probed = -1;
+        if (frame_probed != frame_state()) {
+            frame_probed = frame_state();
+            void *sym = frame_fn("frame_size");
             memcpy(&frame_size, &sym, sizeof(frame_size));
         }
         if (!frame_size || !frame_size(&sw, &sh))
@@ -542,6 +691,86 @@ int SDL_WaitEvent(void *event)
             return r;
         TRACE("dropping SDL_VIDEORESIZE (wait)");
     }
+}
+
+// An event filter sees each event as it is queued, before SDL_PollEvent can fix
+// it, and a title may take its touches there and drop them from the queue:
+// Radiant Defense and Robotek HD do, and their menus took no tap. The title's
+// filter is given each mouse event fixed as SDL_PollEvent fixes it, on a copy,
+// as the event in the queue is not the filter's to change. An event the filter
+// keeps is fixed again when polled, to the same result.
+typedef int (*eventfilter_fn)(const void *);
+static eventfilter_fn s_title_filter;
+
+static int shim_event_filter(const void *event)
+{
+    eventfilter_fn f = __atomic_load_n(&s_title_filter, __ATOMIC_ACQUIRE);
+    if (!f) return 1;
+    const unsigned char *b = event;
+    if (b && (b[0] == SDL12_MOUSEMOTION || b[0] == SDL12_MOUSEBUTTONDOWN ||
+              b[0] == SDL12_MOUSEBUTTONUP)) {
+        // the SDL 1.2 event union, at least as large as any of its members (20
+        // bytes on 32-bit ARM); a mouse event takes its first 12
+        _Alignas(8) unsigned char copy[32];
+        memcpy(copy, b, 12);
+        memset(copy + 12, 0, sizeof copy - 12);
+        fix_event_coords(copy);
+        trace_event(copy, "EventFilter");
+        return f(copy);
+    }
+    return f(event);
+}
+
+void SDL_SetEventFilter(eventfilter_fn filter)
+{
+    static void (*real)(eventfilter_fn);
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_SetEventFilter");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    if (!real) return;
+    __atomic_store_n(&s_title_filter, filter, __ATOMIC_RELEASE);
+    real(filter ? shim_event_filter : NULL);
+}
+
+eventfilter_fn SDL_GetEventFilter(void)
+{
+    return __atomic_load_n(&s_title_filter, __ATOMIC_ACQUIRE);
+}
+
+// ------------------------------------------------------------ SDL_GetVideoInfo
+//
+// A title made for one device is given that device's screen (SetVideoMode
+// above, PDL_GetScreenMetrics in libpdl), and has to be told the same screen
+// when it asks SDL. Bubbbles lays out a 320-wide screen of the shape
+// current_w/h gives and hit-tests touches in it: told the panel while drawing
+// into a Pre's 320x480, it drew only a corner of its layout.
+
+typedef struct sdl12_videoinfo {
+    uint32_t flags;     // the hw_available ... blit_fill bitfields
+    uint32_t video_mem;
+    void *vfmt;
+    int current_w;
+    int current_h;
+} sdl12_videoinfo;
+
+const sdl12_videoinfo *SDL_GetVideoInfo(void)
+{
+    static const sdl12_videoinfo *(*real)(void);
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_GetVideoInfo");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    const sdl12_videoinfo *vi = real ? real() : NULL;
+    int w = 0, h = 0;
+    if (!vi || getenv("PDK_GL_NO_OFFSCREEN") ||
+        !present_device_screen(getenv("PDK_DEVICES"), getenv("PDK_ART_SCREEN"), &w, &h))
+        return vi;
+    static _Thread_local sdl12_videoinfo told;
+    told = *vi;
+    told.current_w = w;
+    told.current_h = h;
+    return &told;
 }
 
 // -------------------------------------------------------------- SDL_WebOsHook*
@@ -791,24 +1020,25 @@ static int sdl2_mouse_state(int *wx, int *wy)
     return (int)fn(wx, wy);
 }
 
-// The mode the game asked for, recorded by SDL_SetVideoMode (see below).
-extern int pdkshim_mode_w;
-extern int pdkshim_mode_h;
-
 
 static int scale_mouse(int *x, int *y)
 {
     int sw = 0, sh = 0;
     if (getenv("PDK_NO_INPUT_SCALE")) return 0;
     if (pdkshim_mode_w <= 0 || pdkshim_mode_h <= 0) return 0;
+    // A software surface: sdl12-compat scales it to the window, keeping its
+    // aspect, and hands the pointer over in the surface's own pixels already.
+    // Stretching that over the window again put an 800x600 title's taps rows
+    // away from the finger (Anagramarama HD).
+    if (!pdkshim_mode_gl) return 0;
 
     // A GL title drawing into its own framebuffer: map through the rectangle the
     // GLES shim draws that frame into, so a touch lands where the picture is.
     static int (*gl_map)(int, int, int *, int *);
-    static int gl_map_probed;
-    if (!gl_map_probed) {
-        gl_map_probed = 1;
-        void *sym = dlsym(RTLD_DEFAULT, "pdk_gl_map_point");
+    static int gl_map_probed = -1;
+    if (gl_map_probed != frame_state()) {
+        gl_map_probed = frame_state();
+        void *sym = frame_fn("map_point");
         memcpy(&gl_map, &sym, sizeof(gl_map));
     }
     if (gl_map) {
@@ -862,15 +1092,46 @@ Uint8 SDL_GetMultiMouseState(int index, int *x, int *y)
     if (!real) real = (mousestate_fn)dlsym(RTLD_NEXT, "SDL_GetMouseState");
     if (index != 0 || !real) { if (x) *x = 0; if (y) *y = 0; return 0; }
     Uint8 r = real(x, y);
+    // the same window-to-game mapping as SDL_GetMouseState: Atlantis Sky Patrol
+    // reads its touches only here, and without it every tap below the top of
+    // the screen landed short of where it was made
+    (void)scale_mouse(x, y);
     if (verbose()) {
         static int seen;
-        if (seen < 20) {
+        static Uint8 last;
+        if (seen < trace_max() && r != last) {  // presses and releases, not every poll
+            last = r;
             TRACE("GetMultiMouseState(%d) -> %d,%d buttons=0x%x",
                   index, x ? *x : -1, y ? *y : -1, (unsigned)r);
             seen++;
         }
     }
     return r;
+}
+
+// A hidden cursor never reaches sdl12-compat. It takes a hidden cursor in a
+// grabbed window (every fullscreen one) for SDL2's relative mouse mode, as SDL
+// 1.2 did on a desktop, and then gives clicks at a position it tracks from
+// relative motion alone. A touch has none, so every tap in ScummVM's launcher
+// landed at 0,0. webOS had no mouse and its SDL reported touches where they
+// were, hidden cursor or not. The title is told what it asked for; on a
+// touchscreen there is no pointer to draw a cursor for either way.
+// PDK_RELATIVE_MOUSE=1 passes the hide through.
+int SDL_ShowCursor(int toggle)
+{
+    static int (*real)(int);
+    static int hidden;                          // as the title asked for it
+    if (!real) real = (int (*)(int))dlsym(RTLD_NEXT, "SDL_ShowCursor");
+    const char *rel = getenv("PDK_RELATIVE_MOUSE");
+    if (rel && *rel && strcmp(rel, "0") != 0)
+        return real ? real(toggle) : 0;
+    const int was = hidden ? 0 : 1;
+    if (toggle >= 0) {
+        hidden = toggle == 0;
+        if (real) (void)real(1);
+        if (hidden) TRACE("SDL_ShowCursor(0): kept shown in sdl12-compat (touches stay absolute)");
+    }
+    return was;
 }
 
 Uint8 SDL_GetRelativeMultiMouseState(int index, int *x, int *y)
@@ -1034,16 +1295,45 @@ void SDL_JoystickUpdate(void)
 //
 // A GL title drawing into its own framebuffer (see SDL_SetVideoMode) has its
 // frame put on the card by the GLES shim just before the swap.
+// A GL title whose GLES 1 shim was not loaded at its mode-set: Xash3D makes its
+// window first and loads its renderer, and libGLES_CM with it, after. It drew
+// the 720x1612 it asked for into the 720x1390 card unscaled, its top cut off,
+// while touches were scaled to the whole of it: every tap landed rows below.
+// Its frame is begun at one of its first swaps instead, once the shim is there.
+#define LATE_BEGIN_SWAPS 120
+static void late_begin(void)
+{
+    if (s_late_w <= 0 || s_late_swaps >= LATE_BEGIN_SWAPS)
+        return;
+    s_late_swaps++;
+    void *sym = gles1_sym("pdk_gl_begin");
+    if (!sym)
+        return;
+    int (*begin)(int, int);
+    memcpy(&begin, &sym, sizeof(begin));
+    const int w = s_late_w, h = s_late_h;
+    s_late_w = s_late_h = 0;
+    if (!begin(w, h)) {
+        TRACE("SDL_GL_SwapBuffers: the GLES 1 shim declines a %dx%d frame", w, h);
+        return;
+    }
+    set_frame_family(0);
+    if (s_late_surface)
+        own_size(s_late_surface, w, h);
+    TRACE("SDL_GL_SwapBuffers: drawing into its own %dx%d framebuffer from now on", w, h);
+}
+
 void SDL_GL_SwapBuffers(void)
 {
+    late_begin();
     static void (*real)(void);
     static void (*present)(void);
-    static int probed;
-    if (!probed) {
-        probed = 1;
+    static int probed = -1;
+    if (probed != frame_state()) {
+        probed = frame_state();
         void *sym = dlsym(RTLD_NEXT, "SDL_GL_SwapBuffers");
         memcpy(&real, &sym, sizeof(real));
-        sym = dlsym(RTLD_DEFAULT, "pdk_gl_present");
+        sym = frame_fn("present");
         memcpy(&present, &sym, sizeof(present));
     }
     if (present)

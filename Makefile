@@ -33,7 +33,8 @@ ARMCFLAGS := -O2 -fPIC -Wall -Wextra -Wno-unused-parameter
 HOSTCC  ?= clang
 HOSTCFLAGS := -O2 -Wall -static
 
-ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so
+ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
+               $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so $(OUT)/libtitlefix.so
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -72,6 +73,25 @@ $(OUT)/libGLES_CM.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h src/pr
 $(OUT)/libSDL_cinema.so: src/sdl_cinema_stub.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL_cinema.so -o $@ $< -pthread
 
+# --- VFP short vectors, for titles whose CPU dropped them -----------------
+# Preloaded by pdk-run. -ffp-contract=off: VMLA rounds twice, as emulated;
+# -fno-math-errno: the square root must not touch errno in a signal handler.
+$(OUT)/libvfpvec.so: src/vfpvec_preload.c src/vfpvec.c src/vfpvec.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -ffp-contract=off -fno-math-errno -shared -Wl,-soname,libvfpvec.so \
+	    -o $@ src/vfpvec_preload.c src/vfpvec.c -lm
+
+# --- the offscreen frame for GLES 2 titles, preloaded by pdk-run ------------
+# No NEEDED on libGLESv2 or libEGL: every title gets it, and it finds both in
+# the title's own process once the SDL shim starts it.
+$(OUT)/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h src/texdecode.c \
+                          src/texdecode.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libgles2frame.so -o $@ \
+	    src/gles2_frame.c src/present_geom.c src/texdecode.c -ldl
+
+# --- one-word fixes to single titles' own code, preloaded by pdk-run --------
+$(OUT)/libtitlefix.so: src/titlefix.c src/titlefix.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libtitlefix.so -o $@ src/titlefix.c
+
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -funwind-tables -shared -o $@ $< -ldl
@@ -100,6 +120,9 @@ install: $(ARM_TARGETS)
 	install -m 0644 $(OUT)/libSDL-1.2.so.0 $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libSDL_cinema.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libGLES_CM.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libvfpvec.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libgles2frame.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libtitlefix.so $(SYSROOT)/usr/lib/
 	ln -sf libSDL-1.2.so.0 $(SYSROOT)/usr/lib/libSDL.so
 	@echo "staged into $(SYSROOT)/usr/lib"
 
@@ -110,7 +133,8 @@ install: $(ARM_TARGETS)
 VERSION ?= $(shell git -C $(TOP) describe --always --dirty 2>/dev/null || echo unknown)
 EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
 DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
-DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so
+DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so \
+             libgles2frame.so libtitlefix.so
 
 dist: $(DIST)
 
@@ -130,21 +154,69 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
-      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock
+      $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
+      $(OUT)/test_titlefix
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
 	$(OUT)/test_palm_glattr
 	$(OUT)/test_sdl_shim
 	$(OUT)/test_pmlog_lock
+	$(OUT)/test_vfpvec
+	$(OUT)/test_libpdl
+	$(OUT)/test_titlefix
+	@if [ -n "$(YOCTO_X86)" ]; then $(MAKE) --no-print-directory test-gles-present; \
+	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
+	@if pkg-config --exists glesv2 egl; then $(MAKE) --no-print-directory test-gles2-frame; \
+	 else echo "SKIP test_gles2_frame: needs the host's GLES 2 and EGL (pkg-config glesv2 egl)"; fi
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
+	python3 -I tests/test_pdk_run.py
+
+# The GLES 2 frame on the host's Mesa, linked before libGLESv2 as pdk-run preloads it.
+$(OUT)/gles2test/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h \
+                                    src/texdecode.c src/texdecode.h | $(OUT)
+	mkdir -p $(OUT)/gles2test
+	$(HOSTCC) -O1 -g -fPIC -fvisibility=hidden -shared -Wall -Wextra -Wno-unused-parameter -o $@ \
+	    src/gles2_frame.c src/present_geom.c src/texdecode.c -ldl
+
+$(OUT)/test_gles2_frame: tests/test_gles2_frame.c $(OUT)/gles2test/libgles2frame.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_gles2_frame.c \
+	    -Wl,--no-as-needed $(OUT)/gles2test/libgles2frame.so $$(pkg-config --libs glesv2 egl) \
+	    -Wl,-rpath,$(abspath $(OUT)/gles2test)
+
+test-gles2-frame: $(OUT)/test_gles2_frame
+	$(OUT)/test_gles2_frame
+
+$(OUT)/test_vfpvec: tests/test_vfpvec.c src/vfpvec.c src/vfpvec.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -ffp-contract=off -fno-math-errno -o $@ tests/test_vfpvec.c src/vfpvec.c -lm
+
+# ARM tests of libvfpvec under qemu-arm: against QEMU's own short vectors
+# (cortex-a8), and the whole SIGILL path on its Cortex-A15, which traps a
+# vector instruction (an ARMv7 kernel would emulate it; qemu-user does not).
+# No QEMU model drops short vectors silently as ARMv8 cores do: run
+# "vfpvec_qemu matmul" on such a device, with and without the preload.
+$(OUT)/vfpvec_qemu: tests/vfpvec_qemu.c src/vfpvec.c src/vfpvec.h | $(OUT)
+	$(ARMCC) -O2 -Wall -Wextra -ffp-contract=off -fno-math-errno -o $@ tests/vfpvec_qemu.c src/vfpvec.c -lm
+
+QEMU_RUN = $(QEMU_ARM) -L $(SYSROOT) -E LD_LIBRARY_PATH=/lib/$(TRIPLE):/usr/lib/$(TRIPLE):/lib:/usr/lib
+
+qemu-test: $(OUT)/vfpvec_qemu $(OUT)/libvfpvec.so
+	$(QEMU_RUN) -cpu cortex-a8 $(OUT)/vfpvec_qemu diff
+	$(QEMU_RUN) -cpu cortex-a8 $(OUT)/vfpvec_qemu matmul
+	$(QEMU_RUN) -cpu cortex-a8 -E LD_PRELOAD=$(abspath $(OUT))/libvfpvec.so $(OUT)/vfpvec_qemu matmul
+	! $(QEMU_RUN) -cpu cortex-a15 $(OUT)/vfpvec_qemu matmul 2>/dev/null
+	$(QEMU_RUN) -cpu cortex-a15 -E LD_PRELOAD=$(abspath $(OUT))/libvfpvec.so -E PDK_VFPVEC=1 \
+	    -E PDK_VFPVEC_DEBUG=1 $(OUT)/vfpvec_qemu matmul
 
 $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_present_geom.c src/present_geom.c
 
 $(OUT)/test_palm_glattr: tests/test_palm_glattr.c src/palm_glattr.c src/palm_glattr.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_palm_glattr.c src/palm_glattr.c
+
+$(OUT)/test_titlefix: tests/test_titlefix.c src/titlefix.c src/titlefix.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_titlefix.c src/titlefix.c
 
 $(OUT)/test_texdecode: tests/test_texdecode.c src/texdecode.c src/texdecode.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_texdecode.c src/texdecode.c
@@ -164,9 +236,24 @@ $(OUT)/shimtest/libsdlshim.so: src/sdl_webos_shim.c src/present_geom.c src/palm_
 	$(HOSTCC) -O1 -g -Wall -Wextra -Wno-unused-parameter -fPIC -shared -Wl,-soname,libsdlshim.so -o $@ \
 	    src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c -ldl
 
-$(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libSDL2-2.0.so.0
-	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_sdl_shim.c \
-	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libSDL2-2.0.so.0 -Wl,-rpath,'$$ORIGIN/shimtest'
+$(OUT)/shimtest/libsdl12stub.so: tests/sdl12_stub.c $(OUT)/shimtest/libSDL2-2.0.so.0
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libsdl12stub.so -o $@ $< \
+	    $(OUT)/shimtest/libSDL2-2.0.so.0
+
+$(OUT)/shimtest/libgl1stub.so: tests/gl1_stub.c | $(OUT)
+	mkdir -p $(OUT)/shimtest
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -o $@ $<
+
+$(OUT)/shimtest/gl1local/libGLES_CM.so: tests/gl1_local_stub.c | $(OUT)
+	mkdir -p $(OUT)/shimtest/gl1local
+	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wl,-soname,libGLES_CM.so -o $@ $<
+
+$(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so \
+                      $(OUT)/shimtest/libSDL2-2.0.so.0 $(OUT)/shimtest/libgl1stub.so \
+                      $(OUT)/shimtest/gl1local/libGLES_CM.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_sdl_shim.c \
+	    $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so $(OUT)/shimtest/libSDL2-2.0.so.0 \
+	    -ldl -Wl,-rpath,'$$ORIGIN/shimtest'
 
 # pmlog_lock.c as a library in front of a stub libPmLogLib.so, which it needs,
 # as libpdl needs the real one (through Palm's libcurl and libWebOsProxy).
@@ -182,7 +269,46 @@ $(OUT)/test_pmlog_lock: tests/test_pmlog_lock.c $(OUT)/pmlogtest/libpmloglock.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_pmlog_lock.c \
 	    $(OUT)/pmlogtest/libpmloglock.so $(OUT)/pmlogtest/libPmLogLib.so -Wl,-rpath,'$$ORIGIN/pmlogtest'
 
+# libpdl for the host, in front of the same libPmLogLib stub
+$(OUT)/pdltest/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c \
+                          $(OUT)/pmlogtest/libPmLogLib.so
+	mkdir -p $(OUT)/pdltest/app
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libpdl.so -o $@ \
+	    src/libpdl.c src/present_geom.c src/pmlog_lock.c $(OUT)/pmlogtest/libPmLogLib.so -ldl \
+	    -Wl,-rpath,'$$ORIGIN/../pmlogtest'
+
+$(OUT)/pdltest/libifaddrsstub.so: tests/ifaddrs_stub.c
+	mkdir -p $(OUT)/pdltest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -o $@ tests/ifaddrs_stub.c
+
+$(OUT)/test_libpdl: tests/test_libpdl.c $(OUT)/pdltest/libpdl.so $(OUT)/pdltest/libifaddrsstub.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_libpdl.c $(OUT)/pdltest/libpdl.so \
+	    $(OUT)/pdltest/libifaddrsstub.so -ldl \
+	    -Wl,-rpath,'$$ORIGIN/pdltest' -Wl,-rpath-link,$(OUT)/pmlogtest
+
+# The present step on a real GLES 1.1. Debian and Ubuntu build Mesa without
+# GLES 1, so this uses the Yocto x86-64 build's Mesa (llvmpipe) and runs through
+# that sysroot's loader.
+YOCTO_X86 ?=
+YOCTO_X86_LIBS = $(shell ls -d $(YOCTO_X86)/*/usr/lib $(YOCTO_X86)/*/lib 2>/dev/null | tr '\n' ':')
+
+$(OUT)/glestest/libglesshim.so: src/gles_oes_shim.c src/texdecode.c src/texdecode.h \
+                                src/present_geom.c src/present_geom.h | $(OUT)
+	mkdir -p $(OUT)/glestest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libglesshim.so -o $@ \
+	    src/gles_oes_shim.c src/texdecode.c src/present_geom.c \
+	    -L$(YOCTO_X86)/mesa/usr/lib -lEGL -ldl -Wl,--allow-shlib-undefined
+
+$(OUT)/test_gles_present: tests/test_gles_present.c $(OUT)/glestest/libglesshim.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -I$(YOCTO_X86)/mesa/usr/include -o $@ tests/test_gles_present.c \
+	    $(OUT)/glestest/libglesshim.so -L$(YOCTO_X86)/mesa/usr/lib -lGLESv1_CM -lEGL \
+	    -Wl,--allow-shlib-undefined
+
+test-gles-present: $(OUT)/test_gles_present
+	$(YOCTO_X86)/glibc/usr/lib/ld-linux-x86-64.so.2 \
+	    --library-path "$(OUT)/glestest:$(YOCTO_X86_LIBS)" $(OUT)/test_gles_present
+
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all sysroot install clean run egl test dist
+.PHONY: all sysroot install clean run egl test dist test-gles-present
