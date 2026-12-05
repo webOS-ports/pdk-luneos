@@ -117,6 +117,7 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 | `PDK_ALLOW_RESIZE` | unset | deliver `SDL_VIDEORESIZE` instead of dropping it |
 | `PDK_MODE_CACHE` | unset | reuse the surface when a mode-set is identical |
 | `PDK_NO_VJOY` | unset | disable the virtual accelerometer joystick |
+| `PDK_RELATIVE_MOUSE` | unset | pass a title's `SDL_ShowCursor(0)` on to sdl12-compat, which then puts a fullscreen title in relative mouse mode (taps all land at 0,0 on a touchscreen) |
 
 ### Graphics
 

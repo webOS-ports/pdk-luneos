@@ -1025,6 +1025,31 @@ Uint8 SDL_GetMultiMouseState(int index, int *x, int *y)
     return r;
 }
 
+// A hidden cursor never reaches sdl12-compat. It takes a hidden cursor in a
+// grabbed window (every fullscreen one) for SDL2's relative mouse mode, as SDL
+// 1.2 did on a desktop, and then gives clicks at a position it tracks from
+// relative motion alone. A touch has none, so every tap in ScummVM's launcher
+// landed at 0,0. webOS had no mouse and its SDL reported touches where they
+// were, hidden cursor or not. The title is told what it asked for; on a
+// touchscreen there is no pointer to draw a cursor for either way.
+// PDK_RELATIVE_MOUSE=1 passes the hide through.
+int SDL_ShowCursor(int toggle)
+{
+    static int (*real)(int);
+    static int hidden;                          // as the title asked for it
+    if (!real) real = (int (*)(int))dlsym(RTLD_NEXT, "SDL_ShowCursor");
+    const char *rel = getenv("PDK_RELATIVE_MOUSE");
+    if (rel && *rel && strcmp(rel, "0") != 0)
+        return real ? real(toggle) : 0;
+    const int was = hidden ? 0 : 1;
+    if (toggle >= 0) {
+        hidden = toggle == 0;
+        if (real) (void)real(1);
+        if (hidden) TRACE("SDL_ShowCursor(0): kept shown in sdl12-compat (touches stay absolute)");
+    }
+    return was;
+}
+
 Uint8 SDL_GetRelativeMultiMouseState(int index, int *x, int *y)
 {
     static mousestate_fn real;

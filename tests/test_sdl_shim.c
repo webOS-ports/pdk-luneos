@@ -37,6 +37,8 @@ extern unsigned stub_mouse_buttons;
 extern int pdkshim_mode_w, pdkshim_mode_h, pdkshim_mode_gl;
 unsigned char SDL_GetMultiMouseState(int index, int *x, int *y);
 unsigned char SDL_GetMouseState(int *x, int *y);
+int SDL_ShowCursor(int toggle);
+extern int stub_cursor_shown, stub_cursor_calls;
 
 // Stands in for the GLES shim's mapping from window pixels into the frame a GL
 // title draws (found by the SDL shim with dlsym, hence -rdynamic): the frame
@@ -420,6 +422,35 @@ static void filter_gets_fixed_touches(void)
     CHECK(SDL_GetEventFilter() == NULL);
 }
 
+// A title that hides the cursor is told it is hidden, but sdl12-compat keeps
+// it shown, so a fullscreen title is not put in relative mouse mode.
+static void hidden_cursor_kept_from_sdl12compat(void)
+{
+    unsetenv("PDK_RELATIVE_MOUSE");
+    CHECK(SDL_ShowCursor(-1) == 1);                 // a query changes nothing
+    CHECK(stub_cursor_calls == 0);
+    CHECK(SDL_ShowCursor(0) == 1);                  // was shown
+    CHECK(stub_cursor_shown == 1 && stub_cursor_calls == 1);
+    CHECK(SDL_ShowCursor(-1) == 0);                 // hidden, as far as the title knows
+    CHECK(SDL_ShowCursor(0) == 0);
+    CHECK(SDL_ShowCursor(1) == 0);
+    CHECK(SDL_ShowCursor(-1) == 1);
+    CHECK(stub_cursor_shown == 1);
+}
+
+static void relative_mouse_on_request(void)
+{
+    setenv("PDK_RELATIVE_MOUSE", "1", 1);
+    CHECK(SDL_ShowCursor(0) == 1);
+    CHECK(stub_cursor_shown == 0);                  // passed on
+    CHECK(SDL_ShowCursor(-1) == 0);
+    setenv("PDK_RELATIVE_MOUSE", "0", 1);           // 0 is off
+    CHECK(SDL_ShowCursor(1) == 1);
+    CHECK(stub_cursor_shown == 1);                  // shown again
+    CHECK(SDL_ShowCursor(0) == 1);
+    CHECK(stub_cursor_shown == 1);                  // and the hide kept back
+}
+
 static int run(const char *name, void (*test)(void))
 {
     fflush(stdout);
@@ -467,6 +498,8 @@ int main(void)
     failed += run("a GLES 2 title gets its frame", gles2_title_gets_its_frame);
     failed += run("a declined GLES 2 frame is left alone", gles2_frame_declined);
     failed += run("GLES 2's frame when GLES 1's declines", gles1_declines_gles2_takes);
+    failed += run("a hidden cursor is kept from sdl12-compat", hidden_cursor_kept_from_sdl12compat);
+    failed += run("PDK_RELATIVE_MOUSE passes the hide on", relative_mouse_on_request);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }

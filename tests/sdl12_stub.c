@@ -6,6 +6,18 @@
 extern int stub_mouse_x, stub_mouse_y;
 extern unsigned stub_mouse_buttons;
 
+// sdl12-compat's cursor state: what the shim passed on, and how often
+int stub_cursor_shown = 1, stub_cursor_calls;
+
+int SDL_ShowCursor(int toggle)
+{
+    const int was = stub_cursor_shown;
+    if (toggle >= 0)
+        stub_cursor_shown = toggle;
+    stub_cursor_calls++;
+    return was;
+}
+
 unsigned char SDL_GetMouseState(int *x, int *y)
 {
     if (x) *x = stub_mouse_x;
