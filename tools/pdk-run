@@ -230,7 +230,9 @@ fi
 # sets a video mode only when PDL_GetScreenMetrics says 480 or 400 high, the
 # Pre's or the Pixi's, and on the panel ran without ever opening a window.
 # Rednecks vs Aliens drew its menu to fill the panel but hit-tested touches
-# elsewhere, so its buttons did not answer.
+# elsewhere, so its buttons did not answer. Stardust asks for 320x480 itself
+# but lays out the screen SDL_GetVideoInfo gives, and drew its burst of stars
+# in the top corner, away from the finger, and small.
 # Each checked on the BraX3 to fill the panel when given the Pre's screen.
 if [ -z "$PDK_DEVICES" ]; then
     case "${APPDIR%/}" in
@@ -241,7 +243,7 @@ if [ -z "$PDK_DEVICES" ]; then
     */com.thomasschoeps.app.bubbbles | */com.thomasschoeps.app.hitthedots | \
     */com.thomasschoeps.app.superjump | */com.10tons.app.sparkle | \
     */com.10tons.app.sparkle-lite | */com.godarderik.piano | \
-    */com.remixmonkey.rva1)
+    */com.remixmonkey.rva1 | */com.codeslaw.stardust)
         PDK_DEVICES=101 ;;
     esac
 fi
@@ -264,6 +266,14 @@ export PDK_DEVICES
 # look for their art by the screen they are told: Angry Birds HD, told the
 # BraX3's panel, looks for an 864x480 set and quits. The shims give such a title
 # that screen (see present_device_screen).
+# And the Pixi's 320x400, which has no device number here: Saber Ultimate
+# (Pixi) asks for the native screen and drew its stars into the top corner of
+# the panel, its buttons off it.
+if [ -z "$PDK_DEVICES" ] && [ -z "$PDK_ART_SCREEN" ]; then
+    case "${APPDIR%/}" in
+    */de.draegerit.app.saberultimatepixi) PDK_ART_SCREEN=320x400 ;;
+    esac
+fi
 if [ -z "$PDK_DEVICES" ] && [ -z "$PDK_ART_SCREEN" ]; then
     n=0
     for d in "$APPDIR"/data/fonts/[0-9]*x[0-9]*; do

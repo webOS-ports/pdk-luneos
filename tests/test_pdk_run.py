@@ -187,6 +187,55 @@ class RednecksTitle(PreTitle):
     APP = "com.remixmonkey.rva1"
 
 
+class StardustTitle(PreTitle):
+    """Now the last on that list, after a line break."""
+
+    APP = "com.codeslaw.stardust"
+
+
+class PixiTitle(Launch):
+    """A title given the Pixi's screen, which has no device number."""
+
+    APP = "de.draegerit.app.saberultimatepixi"
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp, "qemu-arm"), "a") as f:
+            f.write('printf "art=%s\\n" "$PDK_ART_SCREEN"\n')
+
+    def game_args(self, shell, *args):
+        return super().game_args(shell, *args)[:-1]  # and the art= line
+
+    def art(self, **kw):
+        return {sh[0]: self.launch(sh, **kw)[-1] for sh in SHELLS}
+
+    def test_listed_title_gets_the_pixi_screen(self):
+        self.assertEqual(set(self.art().values()), {"art=320x400"})
+
+    def test_devices_win(self):
+        self.assertEqual(set(self.art(devices="101").values()), {"art="})
+
+    def test_metadata_wins(self):
+        with open(os.path.join(self.app, "metadata.json"), "w") as f:
+            f.write('{"version":1,"devices":[101]}')
+        self.assertEqual(set(self.art().values()), {"art="})
+
+
+class PixiLookAlikeTitle(PixiTitle):
+    """Not on that list, though its name begins with the listed one's."""
+
+    APP = "de.draegerit.app.saberultimatepixi2"
+
+    def test_listed_title_gets_the_pixi_screen(self):
+        self.assertEqual(set(self.art().values()), {"art="})
+
+
+class SaberUltimateTitle(PreTitle):
+    """The Pre version, whose name begins the Pixi one's."""
+
+    APP = "de.draegerit.app.saberultimate"
+
+
 class SparkleHdTitle(Launch):
     """Sparkle HD, not on that list though its name begins like those on it."""
 
