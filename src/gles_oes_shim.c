@@ -25,7 +25,7 @@ typedef unsigned int GLuint;
 typedef int GLsizei;
 typedef int GLint;
 
-extern void *eglGetProcAddress(const char *name);
+void *eglGetProcAddress(const char *name);
 
 static int verbose(void)
 {
@@ -34,10 +34,41 @@ static int verbose(void)
     return v;
 }
 
+// libEGL's eglGetProcAddress, not ours further down, which would hand back
+// this library's own glBindFramebufferOES for itself.
+typedef void *(*get_proc_fn)(const char *);
+
+static get_proc_fn egl_get_proc(void)
+{
+    static get_proc_fn fn;
+    get_proc_fn f = __atomic_load_n(&fn, __ATOMIC_ACQUIRE);
+    if (f)
+        return f;
+    const void *p = dlsym(RTLD_NEXT, "eglGetProcAddress");
+    if (!p) {
+        void *egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_NOLOAD);
+        if (egl) {
+            p = dlsym(egl, "eglGetProcAddress");
+            dlclose(egl);    // only the reference just taken: the GL library keeps its own
+        }
+    }
+    if (!p)
+        return NULL;
+    memcpy(&f, &p, sizeof(f));
+    __atomic_store_n(&fn, f, __ATOMIC_RELEASE);
+    return f;
+}
+
+static void *real_proc(const char *name)
+{
+    const get_proc_fn f = egl_get_proc();
+    return f ? f(name) : NULL;
+}
+
 static void *resolve(const char *oes, const char *core)
 {
-    void *p = eglGetProcAddress(oes);
-    if (!p) p = eglGetProcAddress(core);
+    void *p = real_proc(oes);
+    if (!p) p = real_proc(core);
     if (!p) p = dlsym(RTLD_DEFAULT, core);
     if (!p)
         fprintf(stderr, "[gles-shim] FATAL: cannot resolve %s / %s\n", oes, core);
@@ -873,10 +904,18 @@ void pdk_gl_present(void)
         }
     }
     gl.active_tex(GL_TEXTURE0);
+    // Put back what is bound, not the frame: a title may present with a
+    // framebuffer of its own bound and draw on into it. apkenv does: its blit
+    // into the frame ends with its portrait FBO bound again, where the game
+    // draws the next frame without binding anything. Where's My Water drew
+    // into the frame instead, and apkenv blitted its FBO, never drawn, over it.
+    GLint was_fb = 0;
+    gl.getiv(GL_FRAMEBUFFER_BINDING_OES, &was_fb);
 
-    // debugging aid: at the 60th frame, what is in the frame and what reached the card
+    // debugging aid: at the first four frames and the 60th, what is in the frame
+    // and what reached the card (a menu may present only a few)
     static unsigned presented;
-    const int probe = verbose() && ++presented == 60;
+    const int probe = verbose() && (++presented <= 4 || presented == 60);
     void (*readpx)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *) = NULL;
     GLenum (*geterr)(void) = NULL;
     if (probe) {
@@ -887,7 +926,7 @@ void pdk_gl_present(void)
         if (readpx) readpx(off_w / 2, off_h / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
         GLint bound = -1;
         gl.getiv(GL_FRAMEBUFFER_BINDING_OES, &bound);
-        fprintf(stderr, "[gles-shim] frame 60: bound fb %d (ours %u), centre of frame %u,%u,%u,%u\n",
+        fprintf(stderr, "[gles-shim] frame %u: bound fb %d (ours %u), centre of frame %u,%u,%u,%u\n", presented,
                 bound, off_fb, px[0], px[1], px[2], px[3]);
     }
 
@@ -923,12 +962,12 @@ void pdk_gl_present(void)
         const GLenum e = geterr ? geterr() : 0;
         unsigned char px[4] = { 0, 0, 0, 0 };
         if (readpx) readpx(dw / 2, dh / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
-        fprintf(stderr, "[gles-shim] frame 60: drew %dx%d at %d,%d size %dx%d on %dx%d, error 0x%x, "
-                "centre of card %u,%u,%u,%u\n", off_w, off_h, off_rect.x, off_rect.y, off_rect.w,
+        fprintf(stderr, "[gles-shim] frame %u: drew %dx%d at %d,%d size %dx%d on %dx%d, error 0x%x, "
+                "centre of card %u,%u,%u,%u\n", presented, off_w, off_h, off_rect.x, off_rect.y, off_rect.w,
                 off_rect.h, dw, dh, e, px[0], px[1], px[2], px[3]);
     }
 
-    gl.bind_fb(GL_FRAMEBUFFER_OES, off_fb);
+    gl.bind_fb(GL_FRAMEBUFFER_OES, (GLuint)was_fb);
     for (int i = 0; i < 6; i++)
         gl.tex_envi(GL_TEXTURE_ENV, combine[i], combine0[i]);
     gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, env0);
@@ -964,6 +1003,24 @@ void glBindFramebufferOES(GLenum target, GLuint fb)
     if (!fn) fn = (void (*)(GLenum, GLuint))resolve("glBindFramebufferOES", "glBindFramebuffer");
     if (!fn) return;
     fn(target, (fb == 0 && off_active) ? off_fb : fb);
+}
+
+// A title that takes glBindFramebufferOES from eglGetProcAddress gets ours too,
+// as it would have by linking it. apkenv takes every OES function that way, so
+// its own blit to framebuffer 0 (Where's My Water draws into a portrait FBO of
+// apkenv's, then blits it turned) went to the window past the frame: it never
+// came out upright, the viewport was scaled to the card as if no frame were
+// there, and taps missed. The other names are libEGL's: only this one differs
+// from Mesa's, and a GLES 2 title's core names must stay with libgles2frame.
+void *eglGetProcAddress(const char *name)
+{
+    if (name && strcmp(name, "glBindFramebufferOES") == 0) {
+        void (*own)(GLenum, GLuint) = glBindFramebufferOES;
+        void *p;
+        memcpy(&p, &own, sizeof(p));
+        return p;
+    }
+    return real_proc(name);
 }
 
 void glGetIntegerv(GLenum pname, GLint *params)

@@ -15,6 +15,7 @@
 #include <EGL/eglext.h>
 #include <GLES/gl.h>
 #include <GLES/glext.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,11 +54,24 @@ static int egl_up(void)
     return s != EGL_NO_SURFACE && x != EGL_NO_CONTEXT && eglMakeCurrent(d, s, s, x);
 }
 
+// libEGL's own eglGetProcAddress, past the shim's
+static void *egl_proc(const char *name)
+{
+    void *egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_NOLOAD);
+    void *(*get)(const char *) = NULL;
+    void *p = egl ? dlsym(egl, "eglGetProcAddress") : NULL;
+    memcpy(&get, &p, sizeof(get));
+    void *r = get ? get(name) : NULL;
+    if (egl) dlclose(egl);
+    return r;
+}
+
 // the card's pixel, read past the shim, which gives the title its frame as fb 0
 static void card_pixel(int x, int y, unsigned char px[4])
 {
-    PFNGLBINDFRAMEBUFFEROESPROC bind =
-        (PFNGLBINDFRAMEBUFFEROESPROC)eglGetProcAddress("glBindFramebufferOES");
+    PFNGLBINDFRAMEBUFFEROESPROC bind = NULL;
+    void *p = egl_proc("glBindFramebufferOES");
+    memcpy(&bind, &p, sizeof(bind));
     GLint was = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &was);  // as the title sees it
     bind(GL_FRAMEBUFFER_OES, 0);
@@ -117,6 +131,60 @@ static void frame_case(int w, int h)
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
+// A title that binds framebuffer 0 through eglGetProcAddress's
+// glBindFramebufferOES (apkenv) draws into the frame too, not onto the card
+// under it; the other names are libEGL's.
+static void bind_from_proc(void)
+{
+    if (!egl_up()) { printf("  no GLES 1.1 context\n"); failures++; return; }
+    CHECK(pdk_gl_begin(32, 48) == 1);
+    glClearColor(0.0f, 0.0f, 1.0f, 1.0f);    // the frame blue
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    PFNGLBINDFRAMEBUFFEROESPROC bind =
+        (PFNGLBINDFRAMEBUFFEROESPROC)eglGetProcAddress("glBindFramebufferOES");
+    CHECK(bind != NULL);
+    if (!bind) return;
+    bind(GL_FRAMEBUFFER_OES, 0);
+    glClearColor(1.0f, 0.0f, 0.0f, 1.0f);    // framebuffer 0 red, as the title has it
+    glClear(GL_COLOR_BUFFER_BIT);
+    pdk_gl_present();
+
+    unsigned char px[4];
+    card_pixel(CARD_W / 2, CARD_H / 2, px);
+    CHECK(px[0] == 255 && px[1] == 0 && px[2] == 0);
+    if (px[0] != 255 || px[2] != 0)
+        printf("  centre of card %u,%u,%u,%u\n", px[0], px[1], px[2], px[3]);
+    CHECK(eglGetProcAddress("glOrthof") == egl_proc("glOrthof"));
+    CHECK(eglGetProcAddress("glGenFramebuffersOES") == egl_proc("glGenFramebuffersOES"));
+    CHECK(eglGetProcAddress(NULL) == NULL);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// A title that presents with a framebuffer of its own bound draws on into it.
+static void own_fb_kept(void)
+{
+    if (!egl_up()) { printf("  no GLES 1.1 context\n"); failures++; return; }
+    CHECK(pdk_gl_begin(32, 48) == 1);
+    GLuint tex = 0, fb = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glGenFramebuffersOES(1, &fb);
+    glBindFramebufferOES(GL_FRAMEBUFFER_OES, fb);
+    glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, tex, 0);
+    CHECK(glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) == GL_FRAMEBUFFER_COMPLETE_OES);
+    pdk_gl_present();
+    GLint bound = -1;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &bound);
+    CHECK(bound == (GLint)fb);
+    glBindFramebufferOES(GL_FRAMEBUFFER_OES, 0);    // and its framebuffer 0 is the frame again
+    pdk_gl_present();
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &bound);
+    CHECK(bound == 0);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
 static void upright(void) { frame_case(32, 48); }    // drawn with glDrawTexiOES
 static void turned(void)  { frame_case(48, 32); }    // landscape: drawn as a turned quad
 
@@ -138,6 +206,8 @@ int main(void)
     int bad = 0;
     bad += run("frame with alpha 0 presented opaque, upright", upright);
     bad += run("frame with alpha 0 presented opaque, turned", turned);
+    bad += run("framebuffer 0 bound through eglGetProcAddress is the frame", bind_from_proc);
+    bad += run("a title's own framebuffer still bound after the present", own_fb_kept);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
 }
