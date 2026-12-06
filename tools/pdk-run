@@ -281,6 +281,14 @@ case "${APPDIR%/}" in
 */com.badillo.rivera.app.orcrest)
     export PDL_HARDWARE_ID="${PDL_HARDWARE_ID:-101}" ;;
 esac
+# System V shared memory, which this kernel does not have and libpdl then
+# keeps in /dev/shm (src/sysv_shm.c), for the titles that cannot do without.
+# Advanced Chess: its stockfish plugin shares three segments with the engine
+# it starts, and without them exits at once ("Engine not ready").
+case "${APPDIR%/}" in
+*/com.vocshopgames.chess)
+    export PDK_SYSV_SHM="${PDK_SYSV_SHM:-1}" ;;
+esac
 # Titles that bring a libstdc++ of their own and put it ahead of the PDK's
 # (KOReader: its webos-launcher sets LD_LIBRARY_PATH to koreader/libs) have it
 # under the PDK's Mesa too, whose Debian libLLVM asks it for four symbols at
@@ -361,6 +369,15 @@ pmlog_sem=/dev/shm/sem.PmLogLib
 if [ -e "$pmlog_sem" ] && ! grep -qsF "$pmlog_sem" /proc/[0-9]*/maps; then
     rm -f "$pmlog_sem" 2>/dev/null || true
 fi
+# The same for the segments libpdl keeps for SysV shared memory: a segment its
+# title never removed (stockfish never does) is only of use while mapped. The
+# whole path is compared: pdk-sysv-12 is not mapped because pdk-sysv-123 is.
+for seg in /dev/shm/pdk-sysv-*; do
+    [ -f "$seg" ] || continue
+    # through cat: maps of processes gone or not ours are skipped, not an error
+    cat /proc/[0-9]*/maps 2>/dev/null | awk -v p="$seg" '$NF == p { found = 1; exit } END { exit !found }' ||
+        rm -f "$seg" 2>/dev/null || true
+done
 
 # --- how to execute the guest binary ---------------------------------------
 #

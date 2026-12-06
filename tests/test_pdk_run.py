@@ -444,6 +444,51 @@ class HybridPlugin(EnvLaunch):
                                  ["SDL_VIDEODRIVER"], "x11")
 
 
+class SysvShmTitle(EnvLaunch):
+    """Advanced Chess, whose plugin needs System V shared memory."""
+
+    APP = "com.vocshopgames.chess"
+    SHOW = ("PDK_SYSV_SHM",)
+    WANT = "1"
+
+    def test_named_title_gets_shared_memory(self):
+        self.assertTrue(SHELLS)
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.shown(sh, extra={"PDK_SYSV_SHM": ""})["PDK_SYSV_SHM"], self.WANT)
+                self.assertEqual(self.shown(sh, extra={"PDK_SYSV_SHM": "0"})["PDK_SYSV_SHM"], "0")
+
+    def test_segments_nobody_maps_are_removed(self):
+        import mmap
+        tag = "%d-%d" % (os.getpid(), id(self))
+        unmapped = "/dev/shm/pdk-sysv-9%s" % tag.replace("-", "")
+        mapped = unmapped + "1"
+        other = "/dev/shm/pdk-sysvx-" + tag
+        for path in (unmapped, mapped, other):
+            with open(path, "wb") as f:
+                f.write(b"\0" * 4096)
+        f = open(mapped, "r+b")
+        m = mmap.mmap(f.fileno(), 4096)
+        try:
+            self.launch(SHELLS[0])
+            self.assertFalse(os.path.exists(unmapped))
+            self.assertTrue(os.path.exists(mapped))
+            self.assertTrue(os.path.exists(other))
+        finally:
+            m.close()
+            f.close()
+            for path in (unmapped, mapped, other):
+                if os.path.exists(path):
+                    os.remove(path)
+
+
+class SysvShmLookAlikeTitle(SysvShmTitle):
+    """Not named, though its name begins with Advanced Chess's."""
+
+    APP = "com.vocshopgames.chess2"
+    WANT = ""
+
+
 class UnlistedTitle(Launch):
     APP = "com.shortwaystudios.hypnotoad2"
 
