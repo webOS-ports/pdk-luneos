@@ -58,9 +58,9 @@ $(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_l
 # The stock sdl12-compat has soname libSDL-1.2.so.0, which we want to own, so it
 # is renamed to libSDL12compat.so.0 (done by mk-sysroot.sh) and chained to here.
 $(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c src/present_geom.c src/present_geom.h src/palm_glattr.c src/palm_glattr.h \
-                        src/accel.c src/accel.h src/swframe.c src/swframe.h src/hugepages.c | $(OUT)
+                        src/accel.c src/accel.h src/swframe.c src/swframe.h src/hugepages.c src/sdl_rwops.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c \
-	    src/accel.c src/swframe.c src/hugepages.c -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl -pthread
+	    src/accel.c src/swframe.c src/hugepages.c src/sdl_rwops.c -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl -pthread
 
 # --- minimal EGL/GLES2 probe (no SDL involved) ----------------------------
 $(OUT)/egltest: src/egltest.c | $(OUT)
@@ -181,7 +181,8 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
-      $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages
+      $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages \
+      $(OUT)/test_sdl_rwops
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
@@ -194,6 +195,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	cd $(OUT) && ./test_accel
 	$(OUT)/test_swframe
 	$(OUT)/test_hugepages
+	$(OUT)/test_sdl_rwops
 	@if [ -n "$(YOCTO_X86)" ]; then $(MAKE) --no-print-directory test-gles-present; \
 	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
 	@if pkg-config --exists glesv2 egl; then $(MAKE) --no-print-directory test-gles2-frame; \
@@ -398,6 +400,21 @@ $(OUT)/hugetest/libmmapstub.so: tests/mmap_stub.c
 $(OUT)/test_hugepages: tests/test_hugepages.c $(OUT)/hugetest/libhugepages.so $(OUT)/hugetest/libmmapstub.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_hugepages.c $(OUT)/hugetest/libhugepages.so \
 	    $(OUT)/hugetest/libmmapstub.so -ldl -Wl,-rpath,'$$ORIGIN/hugetest'
+
+# The SDL 1.2 stdio fields of the SDL shim, in front of a stub sdl12-compat
+# built on SDL2's header; the test reads them through SDL 1.2's (the host's
+# SDL2 and SDL 1.2 headers: libsdl2-dev and libsdl1.2-dev).
+$(OUT)/rwopstest/libsdlrwops.so: src/sdl_rwops.c
+	mkdir -p $(OUT)/rwopstest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libsdlrwops.so -o $@ src/sdl_rwops.c -ldl
+
+$(OUT)/rwopstest/librwops12stub.so: tests/rwops12_stub.c
+	mkdir -p $(OUT)/rwopstest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,librwops12stub.so -o $@ tests/rwops12_stub.c
+
+$(OUT)/test_sdl_rwops: tests/test_sdl_rwops.c $(OUT)/rwopstest/libsdlrwops.so $(OUT)/rwopstest/librwops12stub.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_sdl_rwops.c $(OUT)/rwopstest/libsdlrwops.so \
+	    $(OUT)/rwopstest/librwops12stub.so -ldl -Wl,-rpath,'$$ORIGIN/rwopstest'
 
 $(OUT)/test_libpdl: tests/test_libpdl.c $(OUT)/pdltest/libpdl.so $(OUT)/pdltest/libifaddrsstub.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_libpdl.c $(OUT)/pdltest/libpdl.so \
