@@ -57,15 +57,50 @@ typedef struct SDL_PixelFormat {
 #define SDL_RLEACCELOK   0x00002000
 #define SDL_SRCALPHA     0x00010000
 
-// sdl12-compat's, below us
-extern SDL_Surface *SDL_CreateRGBSurface(uint32_t flags, int w, int h, int bpp, uint32_t r,
-                                         uint32_t g, uint32_t b, uint32_t a);
-extern void SDL_FreeSurface(SDL_Surface *s);
-extern SDL_Surface *SDL_ConvertSurface(SDL_Surface *s, const SDL_PixelFormat *fmt, uint32_t flags);
+// sdl12-compat's own calls, found past this library rather than by name. By
+// name a call binds to the first object in the global scope that has it, and
+// SDL2, which this library dlopen()s RTLD_GLOBAL, has all four. A title that
+// links SDL 1.2 has sdl12-compat there first; one that dlopen()s it, as
+// KOReader's luajit does (RTLD_LOCAL), has only SDL2 there, and was handed
+// SDL2's surface for its screen: 0 bits where SDL 1.2 keeps its depth.
+static void *sdl12_sym(void **cache, const char *name)
+{
+    void *p = __atomic_load_n(cache, __ATOMIC_ACQUIRE);
+    if (!p) {
+        p = dlsym(RTLD_NEXT, name);
+        if (p)
+            __atomic_store_n(cache, p, __ATOMIC_RELEASE);
+    }
+    return p;
+}
 
-// stock SDL 1.2 entry points, resolved from sdl12-compat at load time
-extern int   SDL_GL_LoadLibrary(const char *path);
-extern void *SDL_GL_GetProcAddress(const char *proc);
+static SDL_Surface *sdl12_create_surface(int w, int h, int bpp, uint32_t r, uint32_t g, uint32_t b)
+{
+    static void *cache;
+    void *p = sdl12_sym(&cache, "SDL_CreateRGBSurface");
+    SDL_Surface *(*fn)(uint32_t, int, int, int, uint32_t, uint32_t, uint32_t, uint32_t);
+    memcpy(&fn, &p, sizeof(fn));
+    return fn ? fn(0, w, h, bpp, r, g, b, 0) : NULL;
+}
+
+static void sdl12_free_surface(SDL_Surface *s)
+{
+    static void *cache;
+    void *p = sdl12_sym(&cache, "SDL_FreeSurface");
+    void (*fn)(SDL_Surface *);
+    memcpy(&fn, &p, sizeof(fn));
+    if (fn)
+        fn(s);
+}
+
+static SDL_Surface *sdl12_convert_surface(SDL_Surface *s, const SDL_PixelFormat *fmt, uint32_t flags)
+{
+    static void *cache;
+    void *p = sdl12_sym(&cache, "SDL_ConvertSurface");
+    SDL_Surface *(*fn)(SDL_Surface *, const SDL_PixelFormat *, uint32_t);
+    memcpy(&fn, &p, sizeof(fn));
+    return fn ? fn(s, fmt, flags) : NULL;
+}
 
 typedef SDL_Surface *(*setvideomode_fn)(int, int, int, uint32_t);
 
@@ -188,8 +223,12 @@ static int trace_max(void)
 
 int SDL_GLES_LoadLibrary(const char *path)
 {
+    static void *cache;
     TRACE("SDL_GLES_LoadLibrary(%s)", path ? path : "(default)");
-    return SDL_GL_LoadLibrary(path);
+    void *p = sdl12_sym(&cache, "SDL_GL_LoadLibrary");
+    int (*fn)(const char *);
+    memcpy(&fn, &p, sizeof(fn));
+    return fn ? fn(path) : -1;
 }
 
 // Whether p is in the same object as q.
@@ -203,8 +242,9 @@ static int same_object(void *p, void *q)
 // the GL library's own, past the GLES shims a title linking them gets: no
 // viewport scaling, no frame of its own. It gets the shims' wrappers here
 // instead, the GLES 1 shim's first, as a title linking libGLES_CM would.
-// Only those: any other name is SDL's to give.
-void *SDL_GL_GetProcAddress(const char *proc)
+// Only those: any other name is SDL's to give. The SDL_GLES_ name calls this
+// one, not the exported one, which by name could be SDL2's (see sdl12_sym).
+static void *gl_proc_address(const char *proc)
 {
     static void *(*real)(const char *);
     if (!real) {
@@ -223,9 +263,14 @@ void *SDL_GL_GetProcAddress(const char *proc)
     return real ? real(proc) : NULL;
 }
 
+void *SDL_GL_GetProcAddress(const char *proc)
+{
+    return gl_proc_address(proc);
+}
+
 void *SDL_GLES_GetProcAddress(const char *proc)
 {
-    return SDL_GL_GetProcAddress(proc);
+    return gl_proc_address(proc);
 }
 
 // ---------------------------------------------------------- SDL_GL_*Attribute
@@ -240,7 +285,7 @@ static int s_gl_major;              // 0: the title did not say
 static int s_gl_minor;
 static int s_gl_retained_backing;
 
-int SDL_GL_SetAttribute(int attr, int value)
+static int gl_set_attribute(int attr, int value)
 {
     static int (*real)(int, int);
     if (!real) real = (int (*)(int, int))dlsym(RTLD_NEXT, "SDL_GL_SetAttribute");
@@ -255,6 +300,11 @@ int SDL_GL_SetAttribute(int attr, int value)
     if (stock < 0)
         return 0;
     return real ? real(stock, value) : -1;
+}
+
+int SDL_GL_SetAttribute(int attr, int value)
+{
+    return gl_set_attribute(attr, value);
 }
 
 int SDL_GL_GetAttribute(int attr, int *value)
@@ -277,7 +327,7 @@ int SDL_GL_GetAttribute(int attr, int *value)
 
 int SDL_GLES_SetAttribute(int attr, int value)
 {
-    return SDL_GL_SetAttribute(attr, value);
+    return gl_set_attribute(attr, value);
 }
 
 // ------------------------------------------------------------ SDL_SetVideoMode
@@ -465,7 +515,7 @@ static uint32_t sw_sum(const SDL_Surface *s)
 static void sw_retire(SDL_Surface *s)
 {
     if (s_sw_kept[0].s)
-        SDL_FreeSurface(s_sw_kept[0].s);
+        sdl12_free_surface(s_sw_kept[0].s);
     memmove(&s_sw_kept[0], &s_sw_kept[1], sizeof(s_sw_kept) - sizeof(s_sw_kept[0]));
     s_sw_kept[SW_KEPT - 1] = (struct sw_kept){ s, s_sw_mode, sw_sum(s) };
 }
@@ -506,10 +556,10 @@ static SDL_Surface *sw_screen(int w, int h, int bpp)
         bpp = 32;
     }
     uint8_t *rgba = malloc((size_t)w * (size_t)h * 4u);
-    SDL_Surface *s = rgba ? SDL_CreateRGBSurface(0, w, h, bpp, r, g, b, 0) : NULL;
+    SDL_Surface *s = rgba ? sdl12_create_surface(w, h, bpp, r, g, b) : NULL;
     if (!s || !s->pixels || !s->format || s->w != w || s->h != h) {
         if (s)
-            SDL_FreeSurface(s);
+            sdl12_free_surface(s);
         free(rgba);
         return NULL;
     }
@@ -576,7 +626,7 @@ static int flip_kept(SDL_Surface *s)
             k = sw_kept(s);       // the mode-set kept no screen: still where it was
             if (k)
                 k->s = NULL;
-            SDL_FreeSurface(s_sw);
+            sdl12_free_surface(s_sw);
             s_sw = s;
             s_screen = s;
             TRACE("a %dx%d screen drawn after a GL mode: its software mode again", s->w, s->h);
@@ -664,7 +714,7 @@ int SDL_SetColors(SDL_Surface *s, const SDL_Color *colors, int first, int n)
 SDL_Surface *SDL_DisplayFormat(SDL_Surface *s)
 {
     if (s_sw && s)
-        return SDL_ConvertSurface(s, s_sw->format,
+        return sdl12_convert_surface(s, s_sw->format,
                                   s->flags & (SDL_SRCCOLORKEY | SDL_SRCALPHA | SDL_RLEACCELOK));
     SDL_Surface *(*real)(SDL_Surface *) = (SDL_Surface *(*)(SDL_Surface *))dlsym(RTLD_NEXT, "SDL_DisplayFormat");
     return real ? real(s) : NULL;

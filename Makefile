@@ -57,11 +57,14 @@ $(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_l
 # --- SDL 1.2 shim over sdl12-compat ---------------------------------------
 # The stock sdl12-compat has soname libSDL-1.2.so.0, which we want to own, so it
 # is renamed to libSDL12compat.so.0 (done by mk-sysroot.sh) and chained to here.
+# sdl12-compat is needed though no symbol of it is named: the shim finds its
+# calls with dlsym(RTLD_NEXT), so --as-needed would drop it.
 $(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c src/present_geom.c src/present_geom.h src/palm_glattr.c src/palm_glattr.h \
                         src/accel.c src/accel.h src/swframe.c src/swframe.h src/hugepages.c src/sdl_rwops.c \
                         src/deadhosts.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c \
-	    src/accel.c src/swframe.c src/hugepages.c src/sdl_rwops.c src/deadhosts.c -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl -pthread
+	    src/accel.c src/swframe.c src/hugepages.c src/sdl_rwops.c src/deadhosts.c -L$(SYSROOT)/usr/lib \
+	    -Wl,--no-as-needed -l:libSDL12compat.so.0 -Wl,--as-needed -ldl -pthread
 
 # --- minimal EGL/GLES2 probe (no SDL involved) ----------------------------
 $(OUT)/egltest: src/egltest.c | $(OUT)
@@ -183,12 +186,13 @@ HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
       $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages \
-      $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts
+      $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
 	$(OUT)/test_palm_glattr
 	$(OUT)/test_sdl_shim
+	$(OUT)/test_sdl_shim_local
 	$(OUT)/test_pmlog_lock
 	$(OUT)/test_vfpvec
 	$(OUT)/test_libpdl
@@ -356,6 +360,22 @@ $(OUT)/shimtest/libgl1stub.so: tests/gl1_stub.c | $(OUT)
 $(OUT)/shimtest/gl1local/libGLES_CM.so: tests/gl1_local_stub.c | $(OUT)
 	mkdir -p $(OUT)/shimtest/gl1local
 	$(HOSTCC) -O1 -g -fPIC -shared -Wall -Wextra -Wl,-soname,libGLES_CM.so -o $@ $<
+
+# The shim as KOReader's luajit loads it: dlopen()ed RTLD_LOCAL, with the
+# sdl12-compat stub its own dependency, by a program that links SDL2.
+$(OUT)/shimtest/local/libsdlshim.so: src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c \
+                                     src/swframe.c src/present_geom.h src/palm_glattr.h src/accel.h src/swframe.h \
+                                     $(OUT)/shimtest/libsdl12stub.so
+	mkdir -p $(OUT)/shimtest/local
+	$(HOSTCC) -O1 -g -Wall -Wextra -Wno-unused-parameter -fPIC -shared -Wl,-soname,libsdlshim.so -o $@ \
+	    -DACCEL_DBUS_LIB='"$(abspath $(OUT))/acceltest/libdbus-1.so.3"' \
+	    src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c src/swframe.c \
+	    -Wl,--no-as-needed $(OUT)/shimtest/libsdl12stub.so -Wl,--as-needed -ldl -pthread -Wl,-rpath,'$$ORIGIN/..'
+
+$(OUT)/test_sdl_shim_local: tests/test_sdl_shim_local.c $(OUT)/shimtest/local/libsdlshim.so \
+                            $(OUT)/shimtest/libSDL2-2.0.so.0
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_sdl_shim_local.c \
+	    $(OUT)/shimtest/libSDL2-2.0.so.0 -ldl -Wl,-rpath,'$$ORIGIN/shimtest'
 
 $(OUT)/test_sdl_shim: tests/test_sdl_shim.c $(OUT)/shimtest/libsdlshim.so $(OUT)/shimtest/libsdl12stub.so \
                       $(OUT)/shimtest/libSDL2-2.0.so.0 $(OUT)/shimtest/libgl1stub.so \

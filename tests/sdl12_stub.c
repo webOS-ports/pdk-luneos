@@ -14,6 +14,15 @@ void *SDL_GL_GetProcAddress(const char *name)
     return name ? &stub_real_proc : (void *)0;
 }
 
+// sdl12-compat's GL library loading: how often it was asked
+int stub_gl_loads;
+int SDL_GL_LoadLibrary(const char *path)
+{
+    (void)path;
+    stub_gl_loads++;
+    return 0;
+}
+
 // sdl12-compat's cursor state: what the shim passed on, and how often
 int stub_cursor_shown = 1, stub_cursor_calls;
 

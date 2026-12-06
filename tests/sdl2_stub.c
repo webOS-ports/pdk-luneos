@@ -176,8 +176,30 @@ struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     return (struct SDL_Surface *)surface;
 }
 
-int SDL_GL_LoadLibrary(const char *path) { (void)path; return 0; }
-void *SDL_GL_GetProcAddress(const char *name) { (void)name; return NULL; }
+// SDL2's own calls of the names sdl12-compat has too: counted, as a call of
+// sdl12-compat's that reached them by name. test_sdl_shim_local has SDL2 ahead of
+// sdl12-compat in the global scope; test_sdl_shim has it after.
+int stub_sdl2_calls;
+int SDL_GL_LoadLibrary(const char *path) { (void)path; stub_sdl2_calls++; return 0; }
+struct SDL_Surface *SDL_CreateRGBSurface(uint32_t flags, int w, int h, int depth, uint32_t r,
+                                         uint32_t g, uint32_t b, uint32_t a);
+struct SDL_Surface *SDL_CreateRGBSurface(uint32_t flags, int w, int h, int depth, uint32_t r,
+                                         uint32_t g, uint32_t b, uint32_t a)
+{
+    (void)flags; (void)w; (void)h; (void)depth; (void)r; (void)g; (void)b; (void)a;
+    stub_sdl2_calls++;
+    return NULL;
+}
+void SDL_FreeSurface(struct SDL_Surface *s);
+void SDL_FreeSurface(struct SDL_Surface *s) { (void)s; stub_sdl2_calls++; }
+struct SDL_Surface *SDL_ConvertSurface(struct SDL_Surface *s, const void *format, uint32_t flags);
+struct SDL_Surface *SDL_ConvertSurface(struct SDL_Surface *s, const void *format, uint32_t flags)
+{
+    (void)s; (void)format; (void)flags;
+    stub_sdl2_calls++;
+    return NULL;
+}
+void *SDL_GL_GetProcAddress(const char *name) { (void)name; stub_sdl2_calls++; return NULL; }
 
 // a GL function of the GL library's, global as Mesa's can be: no shim's wrapper
 void glDrawArrays(unsigned mode, int first, int count);
