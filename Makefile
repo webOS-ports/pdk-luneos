@@ -49,8 +49,10 @@ $(OUT):
 # symbols being available transitively - drop them and 7+ titles die at load with
 # "undefined symbol: curl_easy_init". --no-as-needed keeps them recorded even
 # though this libpdl does not call into them itself.
-$(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c | $(OUT)
-	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c src/pmlog_lock.c -ldl \
+$(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c \
+                  src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c src/pmlog_lock.c \
+	    src/pdl_js.c src/hybrid_wire.c -ldl -lpthread \
 	    -L$(SYSROOT)/usr/lib -Wl,--no-as-needed \
 	    -l:libcurl.so.4 -l:libssl.so.0.9.8 -l:libcrypto.so.0.9.8 -l:libsqlite3.so.0
 
@@ -194,7 +196,8 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
       $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages \
       $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local \
-      $(OUT)/test_cxxarmel $(OUT)/test_cxxarmel_deb $(OUT)/test_glsl_fixup
+      $(OUT)/test_cxxarmel $(OUT)/test_cxxarmel_deb $(OUT)/test_glsl_fixup $(OUT)/test_pdl_js \
+      $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_glsl_fixup
@@ -207,6 +210,8 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_pmlog_lock
 	$(OUT)/test_vfpvec
 	$(OUT)/test_libpdl
+	$(OUT)/test_pdl_js
+	python3 tests/test_hybridd.py $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin
 	$(OUT)/test_titlefix
 	cd $(OUT) && ./test_accel
 	$(OUT)/test_swframe
@@ -415,10 +420,12 @@ $(OUT)/test_pmlog_lock: tests/test_pmlog_lock.c $(OUT)/pmlogtest/libpmloglock.so
 
 # libpdl for the host, in front of the same libPmLogLib stub
 $(OUT)/pdltest/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c \
+                          src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h \
                           $(OUT)/pmlogtest/libPmLogLib.so
 	mkdir -p $(OUT)/pdltest/app
 	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libpdl.so -o $@ \
-	    src/libpdl.c src/present_geom.c src/pmlog_lock.c $(OUT)/pmlogtest/libPmLogLib.so -ldl \
+	    src/libpdl.c src/present_geom.c src/pmlog_lock.c src/pdl_js.c src/hybrid_wire.c \
+	    $(OUT)/pmlogtest/libPmLogLib.so -ldl -lpthread \
 	    -Wl,-rpath,'$$ORIGIN/../pmlogtest'
 
 $(OUT)/pdltest/libifaddrsstub.so: tests/ifaddrs_stub.c
@@ -487,6 +494,26 @@ $(OUT)/test_sdl_rwops: tests/test_sdl_rwops.c $(OUT)/rwopstest/libsdlrwops.so $(
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_sdl_rwops.c $(OUT)/rwopstest/libsdlrwops.so \
 	    $(OUT)/rwopstest/librwops12stub.so -ldl -Wl,-rpath,'$$ORIGIN/rwopstest'
 
+# libpdl's JavaScript bridge and its wire format; the test is pdk-hybridd and
+# SDL (SDL_PushEvent, found by dlsym in the executable: -rdynamic).
+$(OUT)/test_pdl_js: tests/test_pdl_js.c src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -pthread -o $@ tests/test_pdl_js.c src/pdl_js.c \
+	    src/hybrid_wire.c -ldl
+
+# pdk-hybridd, run on the host with a plugin built on the real bridge
+$(OUT)/hybridtest/pdk-hybridd: src/hybridd.c src/hybrid_wire.c src/hybrid_wire.h | $(OUT)
+	mkdir -p $(dir $@)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ src/hybridd.c src/hybrid_wire.c
+
+$(OUT)/hybridtest/fake_plugin: tests/hybrid_fake_plugin.c src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h | $(OUT)
+	mkdir -p $(dir $@)
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -pthread -o $@ tests/hybrid_fake_plugin.c src/pdl_js.c \
+	    src/hybrid_wire.c -ldl
+
+# web/hybrid.js in a real browser (needs Chromium; not part of "test")
+test-hybrid-page: $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin
+	node tests/test_hybrid_page.js $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin $(CHROMIUM)
+
 $(OUT)/test_libpdl: tests/test_libpdl.c $(OUT)/pdltest/libpdl.so $(OUT)/pdltest/libifaddrsstub.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_libpdl.c $(OUT)/pdltest/libpdl.so \
 	    $(OUT)/pdltest/libifaddrsstub.so -ldl \
@@ -517,4 +544,4 @@ test-gles-present: $(OUT)/test_gles_present
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all sysroot install clean run egl test dist test-gles-present test-gl-forward
+.PHONY: all sysroot install clean run egl test dist test-gles-present test-gl-forward test-hybrid-page

@@ -97,11 +97,12 @@ class Launch(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def launch(self, shell, *args, devices=None):
+    def launch(self, shell, *args, devices=None, extra=None):
         env = dict(os.environ, PDK_PREFIX=self.tmp)
         env.pop("PDK_DEVICES", None)
         if devices is not None:
             env["PDK_DEVICES"] = devices
+        env.update(extra or {})
         r = subprocess.run(shell + [PDK_RUN, self.app, "game", *args], env=env,
                            capture_output=True, text=True, timeout=30, check=True)
         return r.stdout.splitlines()
@@ -394,6 +395,53 @@ class HardwareIdLookAlikeTitle(HardwareIdTitle):
 
     def test_devices_untouched(self):
         pass
+
+
+class EnvLaunch(Launch):
+    """A launch whose qemu-arm also prints the variables in SHOW."""
+
+    SHOW = ()
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp, "qemu-arm"), "a") as f:
+            for v in self.SHOW:
+                f.write('printf "%s=%%s\\n" "$%s"\n' % (v, v))
+
+    def game_args(self, shell, *args):
+        return super().game_args(shell, *args)[:len(super().game_args(shell, *args)) - len(self.SHOW)]
+
+    def shown(self, shell, *args, **kw):
+        lines = self.launch(shell, *args, **kw)
+        return dict(l.split("=", 1) for l in lines[-len(self.SHOW):])
+
+
+class HybridPlugin(EnvLaunch):
+    """A hybrid app's plugin, started by pdk-hybridd with PDL_HYBRID_FD."""
+
+    APP = "com.example.hybrid"
+    SHOW = ("SDL_VIDEODRIVER",)
+
+    def args(self, shell, *args, **kw):
+        lines = self.launch(shell, *args, **kw)
+        return lines[lines.index("[" + os.path.join(self.app, "game") + "]") + 1:-1 - len(self.SHOW)]
+
+    def test_one_param_is_the_plugins_own(self):
+        # what would be SAM's launch JSON is passed as it is
+        self.assertTrue(SHELLS)
+        one = "{" + SAM + "}"
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.args(sh, one, extra={"PDL_HYBRID_FD": "7"}), ["[" + one + "]"])
+                self.assertEqual(self.args(sh, one), [])
+
+    def test_no_window_of_its_own(self):
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.shown(sh, extra={"PDL_HYBRID_FD": "7"})["SDL_VIDEODRIVER"], "dummy")
+                self.assertEqual(self.shown(sh)["SDL_VIDEODRIVER"], "wayland")
+                self.assertEqual(self.shown(sh, extra={"PDL_HYBRID_FD": "7", "SDL_VIDEODRIVER": "x11"})
+                                 ["SDL_VIDEODRIVER"], "x11")
 
 
 class UnlistedTitle(Launch):

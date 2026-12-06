@@ -1,0 +1,11 @@
+[Unit]
+Description=PDK plugins for hybrid web apps (pdk-hybridd), on loopback
+Documentation=https://github.com/webOS-ports/pdk-luneos/blob/main/docs/hybrid.md
+
+[Socket]
+# hybrid.js calls http://127.0.0.1:47391; loopback only
+ListenStream=127.0.0.1:47391
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

@@ -56,7 +56,9 @@ SYSROOT=${PDK_SYSROOT:-$PDK/sysroot}
 APPDIR="$1"
 BIN="$2"
 shift 2 2>/dev/null || true   # anything left is for the game itself
-if [ $# = 1 ]; then
+# A hybrid app's plugin (PDL_HYBRID_FD from pdk-hybridd) is given the page's
+# Param1..ParamN as its arguments, which are its own, not SAM's launch JSON.
+if [ $# = 1 ] && [ -z "$PDL_HYBRID_FD" ]; then
     args=$(launch_args "$1")
     if [ -n "$args" ]; then set -- "$args"; else set --; fi
     unset args
@@ -151,6 +153,12 @@ LIBPATH="/lib:/usr/lib:$APPDIR:$APPDIR/$BINDIR"
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+# A hybrid app's plugin draws nothing of its own on the card (the page is the
+# card): SDL's dummy driver gives it the surface it asks for, and audio and
+# events work as for any title. Which plugins draw is in docs/hybrid.md.
+if [ -n "$PDL_HYBRID_FD" ]; then
+    export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
+fi
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
 # xdg_toplevel.app_id. Left to SDL it is the executable's name, which natively
 # is ld-linux.so.3 for every title; the app id is what the card should carry.

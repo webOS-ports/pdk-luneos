@@ -611,9 +611,8 @@ PDL_Err PDL_GetNetInfo(const char *interfaceName, PDL_NetInfo *interfaceInfo)
 
 // ------------------------------------------------------------ services / JS
 //
-// The JS bridge existed so a PDK app embedded in a Mojo card could call into
-// JavaScript. Nothing hosts PDK apps that way on LuneOS, so these report cleanly
-// rather than pretending.
+// Service calls go to luna-send. The JavaScript bridge of a PDK plugin in a
+// web app's page is in pdl_js.c.
 
 PDL_Err PDL_ServiceCall(const char *uri, const char *payload)
 {
@@ -644,22 +643,9 @@ double PDL_GetParamDouble(PDL_ServiceParameters *p, const char *name)
 PDL_bool PDL_GetParamBool(PDL_ServiceParameters *p, const char *name)
 { (void)p; (void)name; return PDL_FALSE; }
 
-PDL_Err PDL_RegisterJSHandler(const char *fn, PDL_JSHandlerFunc f)
-{ (void)fn; (void)f; return PDL_NOTIMPLEMENTED; }
-PDL_Err PDL_RegisterPollingJSHandler(const char *fn, PDL_JSHandlerFunc f)
-{ (void)fn; (void)f; return PDL_NOTIMPLEMENTED; }
-PDL_Err PDL_JSRegistrationComplete(void) { return PDL_NOERROR; }
-int  PDL_HandleJSCalls(void) { return 0; }
-PDL_bool PDL_IsPoller(PDL_JSParameters *p) { (void)p; return PDL_FALSE; }
-int  PDL_GetNumJSParams(PDL_JSParameters *p) { (void)p; return 0; }
-int  PDL_GetJSParamInt(PDL_JSParameters *p, int n) { (void)p; (void)n; return 0; }
-double PDL_GetJSParamDouble(PDL_JSParameters *p, int n) { (void)p; (void)n; return 0.0; }
-PDL_Err PDL_JSReply(PDL_JSParameters *p, const char *r) { (void)p; (void)r; return PDL_NOTIMPLEMENTED; }
-PDL_Err PDL_JSException(PDL_JSParameters *p, const char *r) { (void)p; (void)r; return PDL_NOTIMPLEMENTED; }
-PDL_Err PDL_CallJS(const char *fn, const char **params, int n)
-{ (void)fn; (void)params; (void)n; return PDL_NOTIMPLEMENTED; }
+// The JS bridge (PDL_RegisterJSHandler ... PDL_CallJS, PDL_IsPlugin) is in
+// pdl_js.c.
 
-PDL_bool PDL_IsPlugin(void) { return PDL_FALSE; }
 PDL_bool PDL_IsFullscreenPlugin(void) { return PDL_FALSE; }
 PDL_Err  PDL_DismissFullscreen(void) { return PDL_NOERROR; }
 

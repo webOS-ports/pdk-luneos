@@ -1,0 +1,11 @@
+[Unit]
+Description=PDK plugins for hybrid web apps (pdk-hybridd)
+Documentation=https://github.com/webOS-ports/pdk-luneos/blob/main/docs/hybrid.md
+Requires=pdk-hybridd.socket
+After=pdk-hybridd.socket
+
+[Service]
+# The listening socket comes from pdk-hybridd.socket. Each plugin is a
+# child, run by /opt/pdk/pdk-run as the apps it serves would be.
+ExecStart=/usr/sbin/pdk-hybridd
+Restart=on-failure
