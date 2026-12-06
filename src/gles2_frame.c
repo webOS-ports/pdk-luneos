@@ -17,6 +17,9 @@
 // in one flat colour. Built with hidden visibility: only what is marked EXPORT
 // is seen outside, so its copy of texdecode never stands in for the GLES 1
 // shim's.
+//
+// And it passes a title's shaders on with what the Palm compilers ignored and
+// Mesa's refuses taken out (glsl_fixup.h).
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -24,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include "glsl_fixup.h"
 #include "present_geom.h"
 #include "texdecode.h"
 
@@ -653,4 +657,50 @@ EXPORT const unsigned char *glGetString(GLenum name)
         seen = r;
     }
     return ours ? (const unsigned char *)ours : r;
+}
+
+// --- shaders the Palm GPUs' compilers took --------------------------------
+//
+// The source, joined into one string, goes on with glsl_fixup's changes when
+// it has any; otherwise as the title gave it.
+EXPORT void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *string,
+                           const GLint *length)
+{
+    NEXT(gl.shader_source, "glShaderSource");
+    if (!gl.shader_source)
+        return;
+    size_t total = 0;
+    int whole = count > 0 && string != NULL;
+    for (GLsizei i = 0; whole && i < count; i++) {
+        if (!string[i]) {
+            whole = 0;
+            break;
+        }
+        const size_t n = length && length[i] >= 0 ? (size_t)length[i] : strlen(string[i]);
+        if (n > (size_t)-1 / 2 - total)
+            whole = 0;
+        else
+            total += n;
+    }
+    char *joined = whole ? malloc(total + 1) : NULL;
+    if (joined) {
+        size_t at = 0;
+        for (GLsizei i = 0; i < count; i++) {
+            const size_t n = length && length[i] >= 0 ? (size_t)length[i] : strlen(string[i]);
+            memcpy(joined + at, string[i], n);
+            at += n;
+        }
+        joined[at] = '\0';
+        char *fixed = glsl_fixup(joined, at);
+        free(joined);
+        if (fixed) {
+            if (verbose())
+                fprintf(stderr, "[gles2-frame] shader %u: text after #endif/#else taken out\n", shader);
+            const GLchar *one = fixed;
+            gl.shader_source(shader, 1, &one, NULL);
+            free(fixed);
+            return;
+        }
+    }
+    gl.shader_source(shader, count, string, length);
 }

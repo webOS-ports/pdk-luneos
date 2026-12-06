@@ -90,9 +90,9 @@ $(OUT)/libvfpvec.so: src/vfpvec_preload.c src/vfpvec.c src/vfpvec.h | $(OUT)
 # No NEEDED on libGLESv2 or libEGL: every title gets it, and it finds both in
 # the title's own process once the SDL shim starts it.
 $(OUT)/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h src/texdecode.c \
-                          src/texdecode.h | $(OUT)
+                          src/texdecode.h src/glsl_fixup.c src/glsl_fixup.h | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libgles2frame.so -o $@ \
-	    src/gles2_frame.c src/present_geom.c src/texdecode.c -ldl
+	    src/gles2_frame.c src/present_geom.c src/texdecode.c src/glsl_fixup.c -ldl
 
 # A libGLESv2.so that is libgles2frame in front of the real one, and a
 # libGLESv1_CM.so that is libGLES_CM (which needs the real one), for titles
@@ -194,9 +194,10 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
       $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages \
       $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local \
-      $(OUT)/test_cxxarmel $(OUT)/test_cxxarmel_deb
+      $(OUT)/test_cxxarmel $(OUT)/test_cxxarmel_deb $(OUT)/test_glsl_fixup
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
+	$(OUT)/test_glsl_fixup
 	$(OUT)/test_present_geom
 	$(OUT)/test_palm_glattr
 	$(OUT)/test_sdl_shim
@@ -224,10 +225,11 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 
 # The GLES 2 frame on the host's Mesa, linked before libGLESv2 as pdk-run preloads it.
 $(OUT)/gles2test/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/present_geom.h \
-                                    src/texdecode.c src/texdecode.h | $(OUT)
+                                    src/texdecode.c src/texdecode.h src/glsl_fixup.c \
+                                    src/glsl_fixup.h | $(OUT)
 	mkdir -p $(OUT)/gles2test
 	$(HOSTCC) -O1 -g -fPIC -fvisibility=hidden -shared -Wall -Wextra -Wno-unused-parameter -o $@ \
-	    src/gles2_frame.c src/present_geom.c src/texdecode.c -ldl
+	    src/gles2_frame.c src/present_geom.c src/texdecode.c src/glsl_fixup.c -ldl
 
 $(OUT)/test_gles2_frame: tests/test_gles2_frame.c $(OUT)/gles2test/libgles2frame.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_gles2_frame.c \
@@ -329,6 +331,9 @@ $(OUT)/test_palm_glattr: tests/test_palm_glattr.c src/palm_glattr.c src/palm_gla
 
 $(OUT)/test_titlefix: tests/test_titlefix.c src/titlefix.c src/titlefix.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -DTITLEFIX_NO_MALLOC -o $@ tests/test_titlefix.c src/titlefix.c
+
+$(OUT)/test_glsl_fixup: tests/test_glsl_fixup.c src/glsl_fixup.c src/glsl_fixup.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_glsl_fixup.c src/glsl_fixup.c
 
 $(OUT)/test_texdecode: tests/test_texdecode.c src/texdecode.c src/texdecode.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_texdecode.c src/texdecode.c

@@ -437,6 +437,48 @@ static void extensions_named(void)
     CHECK(v && strncmp(v, "OpenGL ES", 9) == 0 && !strstr(v, "_texture"));  // others untouched
 }
 
+// A shader with text after #endif, as N.O.V.A. 2's, compiles, given in
+// pieces with and without lengths; one Mesa refuses for its own reasons is
+// still refused, and a shader with nothing to change goes as it was given.
+static GLint compiles(GLsizei count, const char *const *src, const GLint *len)
+{
+    GLuint sh = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(sh, count, src, len);
+    glCompileShader(sh);
+    GLint ok = 0;
+    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    glDeleteShader(sh);
+    return ok;
+}
+
+static void shader_text_after_endif(void)
+{
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    const char *nova2[] = {
+        "#if GL_ES && !defined(GL_OES_texture_3D)\n#define T 0\n#endif]\n",
+        "precision mediump float;\nvoid main() { gl_FragColor = vec4(1.0); }\n" };
+    CHECK(compiles(2, nova2, NULL));
+    // the ']' inside the length given, and a piece whose length ends before
+    // a line Mesa would refuse
+    const char piece[] = "#ifdef GL_ES\n#else X\n#endif]\n}}}}";
+    const char *cut[] = { piece, nova2[1] };
+    const GLint len[] = { (GLint)sizeof(piece) - 1 - 4, -1 };
+    CHECK(compiles(2, cut, len));
+    const char *broken[] = { "#endif]\nvoid main() { gl_FragColor = vec4(1.0) }\n" };
+    CHECK(!compiles(1, broken, NULL));                               // its own error stays
+    const char *fine[] = { "precision mediump float;\n", "void main() { gl_FragColor = vec4(0.5); }\n" };
+    CHECK(compiles(2, fine, NULL));
+    GLuint sh = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(sh, 2, fine, NULL);
+    GLint n = 0;
+    glGetShaderiv(sh, GL_SHADER_SOURCE_LENGTH, &n);
+    CHECK(n == (GLint)(strlen(fine[0]) + strlen(fine[1]) + 1));
+    glShaderSource(sh, 0, fine, NULL);                                // Mesa's answers to these
+    glShaderSource(sh, 1, NULL, NULL);
+    glDeleteShader(sh);
+    while (glGetError() != GL_NO_ERROR) {}
+}
+
 // The frame takes none of the names a title is given or chooses for itself:
 // the title's glGen* start at 1, as with no frame, and a title that binds
 // texture names it never generated (Unity 4's GLES 2 player does) and makes
@@ -504,6 +546,7 @@ int main(void)
     bad += run("an ATC texture decoded", atc_texture_decoded);
     bad += run("decoded formats named in GL_EXTENSIONS", extensions_named);
     bad += run("a title's own texture names leave the frame whole", titles_own_names);
+    bad += run("a shader with text after #endif compiles", shader_text_after_endif);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
 }
