@@ -58,9 +58,10 @@ $(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_l
 # The stock sdl12-compat has soname libSDL-1.2.so.0, which we want to own, so it
 # is renamed to libSDL12compat.so.0 (done by mk-sysroot.sh) and chained to here.
 $(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c src/present_geom.c src/present_geom.h src/palm_glattr.c src/palm_glattr.h \
-                        src/accel.c src/accel.h src/swframe.c src/swframe.h src/hugepages.c src/sdl_rwops.c | $(OUT)
+                        src/accel.c src/accel.h src/swframe.c src/swframe.h src/hugepages.c src/sdl_rwops.c \
+                        src/deadhosts.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c \
-	    src/accel.c src/swframe.c src/hugepages.c src/sdl_rwops.c -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl -pthread
+	    src/accel.c src/swframe.c src/hugepages.c src/sdl_rwops.c src/deadhosts.c -L$(SYSROOT)/usr/lib -l:libSDL12compat.so.0 -ldl -pthread
 
 # --- minimal EGL/GLES2 probe (no SDL involved) ----------------------------
 $(OUT)/egltest: src/egltest.c | $(OUT)
@@ -182,7 +183,7 @@ HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
       $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages \
-      $(OUT)/test_sdl_rwops
+      $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
@@ -196,6 +197,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_swframe
 	$(OUT)/test_hugepages
 	$(OUT)/test_sdl_rwops
+	$(OUT)/test_deadhosts
 	@if [ -n "$(YOCTO_X86)" ]; then $(MAKE) --no-print-directory test-gles-present; \
 	 else echo "SKIP test_gles_present: needs a GLES 1 Mesa, give YOCTO_X86=<tmp>/sysroots-components/corei7-64"; fi
 	@if pkg-config --exists glesv2 egl; then $(MAKE) --no-print-directory test-gles2-frame; \
@@ -400,6 +402,19 @@ $(OUT)/hugetest/libmmapstub.so: tests/mmap_stub.c
 $(OUT)/test_hugepages: tests/test_hugepages.c $(OUT)/hugetest/libhugepages.so $(OUT)/hugetest/libmmapstub.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_hugepages.c $(OUT)/hugetest/libhugepages.so \
 	    $(OUT)/hugetest/libmmapstub.so -ldl -Wl,-rpath,'$$ORIGIN/hugetest'
+
+# The dead hosts of the SDL shim, alone, in front of stub resolvers.
+$(OUT)/deadtest/libdeadhosts.so: src/deadhosts.c
+	mkdir -p $(OUT)/deadtest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libdeadhosts.so -o $@ src/deadhosts.c -ldl
+
+$(OUT)/deadtest/libresolverstub.so: tests/resolver_stub.c
+	mkdir -p $(OUT)/deadtest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libresolverstub.so -o $@ tests/resolver_stub.c
+
+$(OUT)/test_deadhosts: tests/test_deadhosts.c $(OUT)/deadtest/libdeadhosts.so $(OUT)/deadtest/libresolverstub.so
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_deadhosts.c $(OUT)/deadtest/libdeadhosts.so \
+	    $(OUT)/deadtest/libresolverstub.so -ldl -Wl,-rpath,'$$ORIGIN/deadtest'
 
 # The SDL 1.2 stdio fields of the SDL shim, in front of a stub sdl12-compat
 # built on SDL2's header; the test reads them through SDL 1.2's (the host's
