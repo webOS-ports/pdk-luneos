@@ -196,6 +196,57 @@ class MakeASceneOtherTitle(Launch):
         self.assertEqual(set(self.devices().values()), {"devices="})
 
 
+class KOReaderTitle(Launch):
+    """A title that brings a libstdc++ of its own: libcxxarmel goes first."""
+
+    APP = "com.magq.koreader"
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.tmp, "sysroot", "usr", "lib"))
+        self.lib = os.path.join(self.tmp, "sysroot", "usr", "lib", "libcxxarmel.so")
+        open(self.lib, "w").close()
+
+    def preload(self, sh):
+        return [a for a in self.launch(sh) if a.startswith("[LD_PRELOAD=")]
+
+    def test_preloaded(self):
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.preload(sh), ["[LD_PRELOAD=" + self.lib + "]"])
+
+    def test_ahead_of_pdk_env(self):
+        with open(os.path.join(self.app, "pdk.env"), "w") as f:
+            f.write("PDK_PRELOAD=/x/own.so\n")
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.preload(sh), ["[LD_PRELOAD=" + self.lib + ":/x/own.so]"])
+
+    def test_not_without_the_library(self):
+        os.remove(self.lib)
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.preload(sh), [])
+
+
+class KOReaderOtherTitle(KOReaderTitle):
+    """Not that title, though its name begins as its does."""
+
+    APP = "com.magq.koreader2"
+
+    def test_preloaded(self):
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.preload(sh), [])
+
+    def test_ahead_of_pdk_env(self):
+        with open(os.path.join(self.app, "pdk.env"), "w") as f:
+            f.write("PDK_PRELOAD=/x/own.so\n")
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.preload(sh), ["[LD_PRELOAD=/x/own.so]"])
+
+
 class SparkleLiteTitle(PreTitle):
     """Another on that list, whose name begins with another's."""
 

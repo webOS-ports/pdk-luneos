@@ -1,0 +1,13 @@
+/* src/cxxarmel.c: what it gives, at Debian armel's versions; nothing else */
+GLIBCXX_3.4.23 {
+    global:
+        _ZNSt13__future_base12_Result_baseC2Ev;
+        _ZNSt13__future_base12_Result_baseD2Ev;
+        _ZTINSt13__future_base12_Result_baseE;
+    local:
+        *;
+};
+CXXABI_1.3.11 {
+    global:
+        _ZSt17rethrow_exceptionNSt15__exception_ptr13exception_ptrE;
+};

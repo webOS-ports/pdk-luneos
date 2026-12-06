@@ -262,6 +262,16 @@ if [ -z "$PDK_DEVICES" ]; then
         PDK_DEVICES=701 ;;
     esac
 fi
+# Titles that bring a libstdc++ of their own and put it ahead of the PDK's
+# (KOReader: its webos-launcher sets LD_LIBRARY_PATH to koreader/libs) have it
+# under the PDK's Mesa too, whose Debian libLLVM asks it for four symbols at
+# versions an armv7 libstdc++ gives them under older ones: swrast failed to
+# load and KOReader had no screen. libcxxarmel gives them at those versions.
+case "${APPDIR%/}" in
+*/com.magq.koreader)
+    [ -f "$SYSROOT/usr/lib/libcxxarmel.so" ] && \
+        PDK_PRELOAD="$SYSROOT/usr/lib/libcxxarmel.so${PDK_PRELOAD:+:$PDK_PRELOAD}" ;;
+esac
 # apkenv titles: Android games, each packaged for the TouchPad with an apkenv
 # of its own (http://thp.io/2012/apkenv/) as the main binary and the game under
 # android/. apkenv lays out the TouchPad's landscape 1024x768, turning a

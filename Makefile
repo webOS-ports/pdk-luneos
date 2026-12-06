@@ -35,7 +35,7 @@ HOSTCFLAGS := -O2 -Wall -static
 
 ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
                $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so $(OUT)/libtitlefix.so $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
-               $(OUT)/glfwd/libEGL_title.so
+               $(OUT)/glfwd/libEGL_title.so $(OUT)/libcxxarmel.so
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -115,6 +115,12 @@ $(OUT)/glfwd/libEGL_title.so: src/egl_forward.c | $(OUT)
 	    -L$(SYSROOT)/usr/lib -l:libEGL.so.1 -ldl
 
 # --- one-word fixes to single titles' own code, preloaded by pdk-run --------
+# libstdc++'s symbols at Debian armel's versions, for a title's own libstdc++
+# under the PDK's Mesa (src/cxxarmel.c)
+$(OUT)/libcxxarmel.so: src/cxxarmel.c src/cxxarmel.map | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libcxxarmel.so -Wl,--version-script=src/cxxarmel.map -o $@ \
+	    src/cxxarmel.c -L$(SYSROOT)/usr/lib -l:libstdc++.so.6 -ldl
+
 $(OUT)/libtitlefix.so: src/titlefix.c src/titlefix.h | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libtitlefix.so -o $@ src/titlefix.c
 
@@ -149,6 +155,7 @@ install: $(ARM_TARGETS)
 	install -m 0644 $(OUT)/libvfpvec.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libgles2frame.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libtitlefix.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libcxxarmel.so $(SYSROOT)/usr/lib/
 	install -d $(SYSROOT)/usr/lib/glfwd
 	install -m 0644 $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
 	    $(OUT)/glfwd/libEGL_title.so $(SYSROOT)/usr/lib/glfwd/
@@ -164,7 +171,7 @@ EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
 DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
 DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so \
              libgles2frame.so libtitlefix.so glfwd/libGLESv2.so glfwd/libGLESv1_CM.so \
-             glfwd/libEGL_title.so
+             glfwd/libEGL_title.so libcxxarmel.so
 
 dist: $(DIST)
 
@@ -186,13 +193,16 @@ HOSTCC ?= cc
 test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
       $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages \
-      $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local
+      $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local \
+      $(OUT)/test_cxxarmel $(OUT)/test_cxxarmel_deb
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_present_geom
 	$(OUT)/test_palm_glattr
 	$(OUT)/test_sdl_shim
 	$(OUT)/test_sdl_shim_local
+	$(OUT)/test_cxxarmel
+	$(OUT)/test_cxxarmel_deb
 	$(OUT)/test_pmlog_lock
 	$(OUT)/test_vfpvec
 	$(OUT)/test_libpdl
@@ -431,6 +441,27 @@ $(OUT)/deadtest/libdeadhosts.so: src/deadhosts.c
 $(OUT)/deadtest/libresolverstub.so: tests/resolver_stub.c
 	mkdir -p $(OUT)/deadtest
 	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libresolverstub.so -o $@ tests/resolver_stub.c
+
+# src/cxxarmel.c on the host, ahead of its libstdc++ (an armv7 one's versions)
+# and, for _deb, ahead of a stub with Debian armel's
+HOSTCXX ?= c++
+$(OUT)/cxxtest/libcxxarmel.so: src/cxxarmel.c src/cxxarmel.map | $(OUT)
+	mkdir -p $(OUT)/cxxtest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libcxxarmel.so -Wl,--version-script=src/cxxarmel.map \
+	    -o $@ src/cxxarmel.c -lstdc++ -ldl
+
+$(OUT)/cxxtest/libdebcxx.so: tests/cxxarmel_stub.c tests/cxxarmel_stub.map | $(OUT)
+	mkdir -p $(OUT)/cxxtest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libdebcxx.so -Wl,--version-script=tests/cxxarmel_stub.map \
+	    -o $@ tests/cxxarmel_stub.c -ldl
+
+$(OUT)/test_cxxarmel: tests/test_cxxarmel.cc $(OUT)/cxxtest/libcxxarmel.so
+	$(HOSTCXX) -O1 -g -Wall -Wextra -o $@ tests/test_cxxarmel.cc -Wl,--no-as-needed \
+	    $(OUT)/cxxtest/libcxxarmel.so -lstdc++ -ldl -Wl,-rpath,'$$ORIGIN/cxxtest'
+
+$(OUT)/test_cxxarmel_deb: tests/test_cxxarmel.cc $(OUT)/cxxtest/libcxxarmel.so $(OUT)/cxxtest/libdebcxx.so
+	$(HOSTCXX) -O1 -g -Wall -Wextra -DDEBIAN -o $@ tests/test_cxxarmel.cc -Wl,--no-as-needed \
+	    $(OUT)/cxxtest/libcxxarmel.so $(OUT)/cxxtest/libdebcxx.so -lstdc++ -ldl -Wl,-rpath,'$$ORIGIN/cxxtest'
 
 $(OUT)/test_deadhosts: tests/test_deadhosts.c $(OUT)/deadtest/libdeadhosts.so $(OUT)/deadtest/libresolverstub.so
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_deadhosts.c $(OUT)/deadtest/libdeadhosts.so \
