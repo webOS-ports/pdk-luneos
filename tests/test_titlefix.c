@@ -379,6 +379,58 @@ static void apkenv_entry(void)
     titlefix_apkenv_set_next(NULL);
 }
 
+// FIFA 10's entry, on a stand-in with its words where its binary has them:
+// PTask::Prime's "add r0, r0, #16" becomes an add of 4 MB to the same
+// register, the rest as it was; another build is left alone.
+#define FIFA_SPAN 0x255000u
+#define FIFA_ADD 0x254980u
+static uint32_t arm_add_imm(uint32_t insn)      // the immediate of an ARM data-processing insn
+{
+    const uint32_t rot = 2 * ((insn >> 8) & 0xf), imm = insn & 0xff;
+    return rot ? (imm >> rot) | (imm << (32 - rot)) : imm;
+}
+static void fifa_entry(void)
+{
+    size_t n = 0;
+    const struct titlefix *table = titlefix_table(&n), *e = NULL;
+    for (size_t i = 0; i < n; i++)
+        if (strcmp(table[i].exe, "fifa") == 0)
+            e = &table[i];
+    CHECK(e != NULL);
+    if (!e)
+        return;
+    char *map = mmap(NULL, FIFA_SPAN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(map != MAP_FAILED);
+    if (map == MAP_FAILED)
+        return;
+    const uintptr_t base = (uintptr_t)map;
+    const struct titlefix_seg seg = { base, base + FIFA_SPAN };
+    for (int build = 0; build < 2; build++) {
+        memcpy(map + e->vaddr, e->want, 4 * (size_t)e->nwant);
+        if (build == 1)
+            map[e->vaddr + (uintptr_t)4 * 7] ^= 1;      // another build: its call elsewhere
+        CHECK(mprotect(map, FIFA_SPAN, PROT_READ | PROT_EXEC) == 0);
+        const int made = titlefix_apply(e, 1, "fifa", base, &seg, 1);
+        const volatile uint32_t *w = (const volatile uint32_t *)(map + e->vaddr);
+        const uint32_t add = *(const volatile uint32_t *)(map + FIFA_ADD);
+        if (build == 0) {
+            CHECK(made == 1);
+            // add (opcode 0100, no S), r0 to r0, of 4 MB
+            CHECK((add & 0xfff00000u) == 0xe2800000u && ((add >> 12) & 0xf) == 0 && ((add >> 16) & 0xf) == 0);
+            CHECK(arm_add_imm(add) == 0x400000u);
+            CHECK(arm_add_imm(0xe2800010u) == 16);      // what it was
+        } else {
+            CHECK(made == 0);
+            CHECK(add == 0xe2800010u);
+        }
+        for (int i = 0; i < 8; i++)
+            if (e->vaddr + (uintptr_t)4 * (uintptr_t)i != FIFA_ADD)
+                CHECK(w[i] == (e->want[i] ^ (build == 1 && i == 7 ? 1u : 0u)));
+        CHECK(mprotect(map, FIFA_SPAN, PROT_READ | PROT_WRITE) == 0);
+    }
+    munmap(map, FIFA_SPAN);
+}
+
 static int run(const char *name, void (*fn)(void))
 {
     const int before = failures;
@@ -402,6 +454,7 @@ int main(void)
     bad += run("a value worked out when the title starts", value_worked_out);
     bad += run("RoboCop's apkenv: its strings told from its objects", apkenv_strings);
     bad += run("RoboCop's apkenv: its JNIEnv given our call, which calls its own", apkenv_entry);
+    bad += run("FIFA 10: its task's stack 4 MB larger", fifa_entry);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad != 0;
 }

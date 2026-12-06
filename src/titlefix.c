@@ -32,6 +32,14 @@
 // as now after: once the fade ends, RunOneFrame sets current = next.
 static uint32_t apkenv_call_object(uintptr_t base);
 
+// FIFA 10 (EA's PTask): its game runs as a task on a stack of its own, 64 KB
+// from malloc, which PTask::Prime allocates as the task's size + 16 and
+// switches to with setjmp/longjmp. On a TouchPad its GL calls needed little of
+// it; Mesa's llvmpipe compiles a shader with LLVM inside the call, runs past
+// the end into the heap, and the game died about 10 s in, as its menus came
+// up (SIGSEGV in swrast_dri or libLLVM, at a different place each time). The + 16 in Prime
+// (0x254980) is made + 4 MB: the stack is allocated and used that much larger.
+//
 // RoboCop (com.apkenv.robocop) runs on the apkenv build in its package, whose
 // fake JNI makes a string a block of one word, the text's address, as it
 // makes a class. Its objects are { class, 0, 'JBOU', 0 }, and its
@@ -50,6 +58,13 @@ static const struct titlefix s_table[] = {
         { 0xe5900070, 0xebf9d6cd, 0xea00000f, 0xe5950028, 0xe3500000, 0x0a000011, 0xeb055ccd, 0xe5953020 },
         8, 3, 0xe5950020,
         "music progress during the first crossfade (ldr r0, [r5, #0x20])",
+        NULL,
+    },
+    {
+        "fifa", 0x25496c,
+        { 0xe5920010, 0xe3500000, 0x01a00004, 0x05820010, 0xe59d3004, 0xe2800010, 0xe5830010, 0xeb003213 },
+        8, 5, 0xe2800501,
+        "a task's stack 4 MB larger (add r0, r0, #0x400000)",
         NULL,
     },
     {
