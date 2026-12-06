@@ -124,6 +124,9 @@ typedef struct {
 } screen_surface;
 extern int stub_surfaces_made, stub_surfaces_freed, stub_create_fail;
 extern int stub_flips, stub_updates, stub_swaps, stub_display_formats, stub_palette_flags;
+extern int stub_callocs, stub_frees;      // SDL2's allocator
+extern size_t stub_calloc_bytes;
+extern void *stub_gl_pixels;             // pixels sdl12-compat gives the next GL screen
 extern const pixel_format *stub_converted_to;
 extern uint32_t stub_converted_flags;
 extern void *stub_video_surface;
@@ -837,6 +840,63 @@ static screen_surface *turned_software_screen(int w, int h, int bpp, uint32_t fl
     return s;
 }
 
+// A GL screen has pixels, zeroed, as on webOS: Worms' loader clears its
+// splash surface there. They come from SDL2's allocator, and sdl12-compat
+// frees them at the next mode-set; a screen that has pixels keeps them.
+static void gl_screen_has_pixels(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    unsetenv("PDK_DEVICES");
+    unsetenv("PDK_ART_SCREEN");
+    unsetenv("PDK_GLES_VERSION");
+    screen_surface *s = (screen_surface *)SDL_SetVideoMode(720, 1612, 16, SDL_OPENGL);
+    CHECK(s != NULL && s->pixels != NULL && stub_callocs == 1);
+    if (!s || !s->pixels)
+        return;
+    CHECK(s->w == 720 && s->h == 1612 && s->pitch == 1440 && stub_calloc_bytes == 1440u * 1612u);
+    const unsigned char *p = s->pixels;
+    size_t nonzero = 0;
+    for (size_t i = 0; i < (size_t)s->pitch * (size_t)s->h; i++)
+        nonzero += p[i] != 0;
+    CHECK(nonzero == 0);
+    memset(s->pixels, 0xa5, (size_t)s->pitch * (size_t)s->h);   // all of it is the title's
+    s = (screen_surface *)SDL_SetVideoMode(720, 1612, 16, SDL_OPENGL);
+    CHECK(s && s->pixels && stub_frees == 1 && stub_callocs == 2);
+    // pixels already there are the screen's own
+    void *own = malloc(64);
+    stub_gl_pixels = own;
+    s = (screen_surface *)SDL_SetVideoMode(720, 1612, 16, SDL_OPENGL);
+    CHECK(s && s->pixels == own && stub_callocs == 2 && stub_frees == 2);
+    // a software title's screen is sdl12-compat's as it is
+    unsetenv("PDK_SW_NO_FRAME");
+    setenv("PDK_SW_NO_FRAME", "1", 1);
+    CHECK(SDL_SetVideoMode(720, 1612, 16, 0) != NULL);
+    CHECK(stub_callocs == 2);
+    unsetenv("PDK_SW_NO_FRAME");
+}
+
+// A GL title drawing into its own 1024x768 framebuffer in a 720-wide window
+// gets the pitch of its own width, and pixels for all of it.
+static void framed_gl_screen_pixels_cover_its_width(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    unsetenv("PDK_DEVICES");
+    unsetenv("PDK_ART_SCREEN");
+    screen_surface *s = (screen_surface *)SDL_SetVideoMode(1024, 768, 16, SDL_OPENGL);
+    CHECK(s != NULL && gl2_w == 1024 && gl2_h == 768);      // its own framebuffer
+    CHECK(s && s->w == 1024 && s->h == 768 && s->pitch == 2048 && s->pixels != NULL);
+    CHECK(stub_calloc_bytes == 2048u * 768u);
+    if (s && s->pixels)
+        memset(s->pixels, 0x5a, (size_t)s->pitch * (size_t)s->h);
+    // a row wider than SDL 1.2's 16-bit pitch: no pixels, as sdl12-compat left it
+    s = (screen_surface *)SDL_SetVideoMode(16384, 8, 32, SDL_OPENGL);
+    CHECK(s && s->w == 16384 && s->pixels == NULL && stub_callocs == 1);
+}
+
 // The mode-set shows the first frame, blank, on its own thread, where
 // llvmpipe compiles the frame's shaders: Smart Office flips from threads of
 // its own on stacks too small for LLVM.
@@ -1269,6 +1329,8 @@ int main(void)
     failed += run("joystick 0 is level without the sensor", level_without_sensor);
     failed += run("a landscape software screen gets a frame", landscape_software_screen_framed);
     failed += run("a flip fills the frame through the palette", software_flip_fills_the_frame);
+    failed += run("a GL screen has pixels", gl_screen_has_pixels);
+    failed += run("a framed GL screen's pixels cover its width", framed_gl_screen_pixels_cover_its_width);
     failed += run("a software mode-set shows a blank frame", software_mode_set_shows_a_blank_frame);
     failed += run("a flip that reaches no frame swaps nothing", software_flip_without_frame);
     failed += run("a physical palette change is shown", software_physical_palette);

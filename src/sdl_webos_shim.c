@@ -670,6 +670,33 @@ SDL_Surface *SDL_DisplayFormat(SDL_Surface *s)
     return real ? real(s) : NULL;
 }
 
+// A GL screen has pixels, as on webOS: Palm's SDL pointed them into the
+// framebuffer under the GL window, where what a title wrote was never seen.
+// sdl12-compat leaves them NULL. Marmalade's loader (Worms) clears its
+// splash surface there before the game draws with GL, and wrote through
+// NULL. The buffer comes from SDL2's allocator: sdl12-compat frees the
+// screen's pixels with SDL2's at the next mode-set and at quit. A title given
+// a framebuffer of its own (own_size) is wider than the window its pitch was
+// made for, and gets the pitch of its own width.
+static void gl_screen_pixels(SDL_Surface *s)
+{
+    static void *(*sdl_calloc)(size_t, size_t);
+    const SDL_PixelFormat *f = s->format;
+    const unsigned row = f && s->w > 0 ? (unsigned)s->w * f->BytesPerPixel : 0;
+    if (s->pixels || row > 0xffffu)        // a row too wide for SDL 1.2's pitch
+        return;
+    if (row > s->pitch)
+        s->pitch = (uint16_t)row;
+    if (!sdl_calloc) {
+        void *sdl2 = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_GLOBAL);
+        void *sym = sdl2 ? dlsym(sdl2, "SDL_calloc") : NULL;
+        memcpy(&sdl_calloc, &sym, sizeof(sdl_calloc));
+    }
+    if (sdl_calloc)
+        s->pixels = sdl_calloc((size_t)s->h, s->pitch);
+    TRACE("  -> GL screen pixels: %u bytes at %p", (unsigned)s->h * s->pitch, s->pixels);
+}
+
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 {
     const int orig_w = w, orig_h = h, orig_bpp = bpp;
@@ -923,6 +950,8 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         pdkshim_mode_w = asked_w;
         pdkshim_mode_h = asked_h;
     }
+    if (s && (flags & SDL_OPENGL))
+        gl_screen_pixels(s);
     if (s) { cached = s; c_w = w; c_h = h; c_bpp = bpp; c_flags = flags; }
     s_screen = s;
     s_screen_gl = s && (flags & SDL_OPENGL);

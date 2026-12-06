@@ -30,6 +30,38 @@ int stub_make_current_calls;
 struct SDL_Surface;
 static _Alignas(16) char surface[256];  // larger than the shim's SDL_Surface
 
+// SDL2's allocator, which sdl12-compat frees the screen's pixels with
+int stub_callocs, stub_frees;
+size_t stub_calloc_bytes;               // the size of the last
+void *SDL_calloc(size_t n, size_t size);
+void *SDL_calloc(size_t n, size_t size)
+{
+    stub_callocs++;
+    stub_calloc_bytes = n * size;
+    return calloc(n, size);
+}
+void SDL_free(void *p);
+void SDL_free(void *p)
+{
+    if (p)
+        stub_frees++;
+    free(p);
+}
+
+// The screen's SDL 1.2 head as sdl12-compat fills it for a GL mode: its
+// size, a pitch for its width, and no pixels unless a test gives some (from
+// malloc: they are freed at the next mode-set, as sdl12-compat frees them).
+struct stub_format { void *palette; uint8_t bits, bytes; };
+struct stub_head {
+    uint32_t flags;
+    struct stub_format *format;
+    int w, h;
+    uint16_t pitch;
+    void *pixels;
+};
+static struct stub_format stub_gl_format;
+void *stub_gl_pixels;
+
 void stub_reset(void)
 {
     for (int i = 0; i < 32; i++)
@@ -42,6 +74,10 @@ void stub_reset(void)
     stub_mode_fail = 0;
     stub_mode_had_ctx = 0;
     stub_make_current_calls = 0;
+    struct stub_head *head = (struct stub_head *)(void *)surface;
+    free(head->pixels);                     // a test's leftover screen
+    head->pixels = NULL;
+    stub_callocs = stub_frees = 0;
     pthread_mutex_lock(&stub_ctx_lock);
     stub_ctx_owned = 0;
     pthread_mutex_unlock(&stub_ctx_lock);
@@ -106,7 +142,6 @@ int SDL_GL_GetAttribute(int attr, int *value)
 
 struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 {
-    (void)bpp;
     const char *d = getenv("SDL_RENDER_DRIVER");
     strncpy(stub_render_driver, d ? d : "", sizeof stub_render_driver - 1);
     stub_render_driver[sizeof stub_render_driver - 1] = 0;
@@ -115,6 +150,9 @@ struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
     stub_mode_w = w;
     stub_mode_h = h;
     stub_mode_had_ctx = stub_ctx_mine;
+    struct stub_head *head = (struct stub_head *)(void *)surface;
+    SDL_free(head->pixels);
+    head->pixels = NULL;
     if (stub_mode_fail > 0) {
         stub_mode_fail--;
         return NULL;
@@ -125,6 +163,15 @@ struct SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         pthread_mutex_lock(&stub_ctx_lock);
         stub_ctx_owned = stub_ctx_mine = 1;
         pthread_mutex_unlock(&stub_ctx_lock);
+        stub_gl_format.bits = (uint8_t)bpp;
+        stub_gl_format.bytes = (uint8_t)((bpp + 7) / 8);
+        head->flags = flags;
+        head->format = &stub_gl_format;
+        head->w = w;
+        head->h = h;
+        head->pitch = (uint16_t)(w * stub_gl_format.bytes);
+        head->pixels = stub_gl_pixels;
+        stub_gl_pixels = NULL;
     }
     return (struct SDL_Surface *)surface;
 }
