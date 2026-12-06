@@ -169,6 +169,33 @@ class FieldrunnersTitle(TouchPadTitle):
     APP = "com.subatomicstudios.fieldrunners"
 
 
+class MakeASceneTitle(TouchPadTitle):
+    """Another on that list, the first of its line's three."""
+
+    APP = "com.innivo.makeascene.farm"
+
+
+class MakeASceneJungleTitle(TouchPadTitle):
+    """Another on that list, one of a family whose names share a beginning."""
+
+    APP = "com.innivo.makeascene.jungle"
+
+
+class MakeAScenePolarTitle(TouchPadTitle):
+    """The last on that list."""
+
+    APP = "com.innivo.makeascene.polaradventure"
+
+
+class MakeASceneOtherTitle(Launch):
+    """Not on that list, though its name begins as theirs do."""
+
+    APP = "com.innivo.makeascene"
+
+    def test_unlisted_title_has_no_devices(self):
+        self.assertEqual(set(self.devices().values()), {"devices="})
+
+
 class SparkleLiteTitle(PreTitle):
     """Another on that list, whose name begins with another's."""
 

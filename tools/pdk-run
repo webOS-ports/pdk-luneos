@@ -250,12 +250,15 @@ fi
 # And ones made for the TouchPad, which ask for the native screen too and lay
 # out a landscape 1024x768 one in whatever they get: on the BraX3's portrait
 # panel Supersonic HD drew its menu cut off at both sides, Bug Village its
-# title in a box, and Fieldrunners its menu and map letterboxed small. Given
-# the TouchPad's screen each fills the panel, turned, and plays.
+# title in a box, Fieldrunners its menu and map letterboxed small, and the
+# three Make a Scene titles their scenes across the top of the panel, the rest
+# white (their splash, scaled apart, filled it). Given the TouchPad's screen
+# each fills the panel, turned, and plays.
 if [ -z "$PDK_DEVICES" ]; then
     case "${APPDIR%/}" in
     */com.kuuasema.supersonichd | */com.glu.app.bugvillage | \
-    */com.subatomicstudios.fieldrunners)
+    */com.subatomicstudios.fieldrunners | */com.innivo.makeascene.farm | \
+    */com.innivo.makeascene.jungle | */com.innivo.makeascene.polaradventure)
         PDK_DEVICES=701 ;;
     esac
 fi
