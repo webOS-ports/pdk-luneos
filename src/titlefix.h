@@ -16,6 +16,9 @@ struct titlefix {
     unsigned at;                        // the word in want that changes
     uint32_t value;                     // and what it becomes
     const char *why;
+    // Instead of value, when set: what the word becomes, worked out from the
+    // load base when the title starts (a branch to code of ours); 0: no fix.
+    uint32_t (*value_of)(uintptr_t base);
 };
 
 struct titlefix_seg {
@@ -36,6 +39,20 @@ int titlefix_match(const struct titlefix *f, const char *exe, uintptr_t base,
 int titlefix_write(uintptr_t addr, uint32_t value);
 int titlefix_apply(const struct titlefix *table, size_t n, const char *exe, uintptr_t base,
                    const struct titlefix_seg *segs, size_t nsegs);
+
+// RoboCop's apkenv: an object of its fake JNI that is one of its strings
+// (a block whose first word points at the text), and the object a call on
+// one is made on instead (a java/lang/String of apkenv's own kind).
+int titlefix_apkenv_is_string(void *const *obj);
+void *const *titlefix_apkenv_object(void *const *obj);
+
+// Its CallObjectMethodA as titlefix_apkenv_call calls it (set by the fix), and
+// what its JNIEnv gets instead; the table of fixes. For the tests.
+typedef void *(*titlefix_apkenv_fn)(void *env, void *const *obj, void *method, void *args);
+void *titlefix_apkenv_call(void *env, void *const *obj, void *method, void *args);
+titlefix_apkenv_fn titlefix_apkenv_next(void);
+void titlefix_apkenv_set_next(titlefix_apkenv_fn fn);
+const struct titlefix *titlefix_table(size_t *n);
 
 // Whether a binary of that name gets zeroed mallocs; turn them on or off; and
 // malloc as the title gets it.

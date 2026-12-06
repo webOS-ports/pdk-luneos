@@ -1,5 +1,5 @@
-// Fixes for single titles whose own code fails on any device, one instruction
-// word each, made when the title starts; and zeroed mallocs for the titles
+// Fixes for single titles whose own code fails on any device, one word each
+// (an instruction, or a literal its code loads), made when the title starts; and zeroed mallocs for the titles
 // that count on them (see s_zero_heap). pdk-run preloads this library into
 // the titles that have one (see the table below); in any other it does nothing.
 //
@@ -30,14 +30,105 @@
 // second reads through NULL: SIGSEGV at 0x2b8bb8. Reading the current music
 // there instead returns 0 until it is set, as before any music, and the same
 // as now after: once the fade ends, RunOneFrame sets current = next.
+static uint32_t apkenv_call_object(uintptr_t base);
+
+// RoboCop (com.apkenv.robocop) runs on the apkenv build in its package, whose
+// fake JNI makes a string a block of one word, the text's address, as it
+// makes a class. Its objects are { class, 0, 'JBOU', 0 }, and its
+// CallObjectMethodA (0x6e438) takes the class name from the first word of the
+// object's first word. Unity checks the type of what a Java call returns with
+// getClass(), and the package name comes back as one of those strings: the
+// name is then the text's first four bytes ("com."), read as an address, and
+// apkenv dies in strlen right after the intro. unity_try_init puts the
+// function in the JNIEnv table from a literal (0x6649c, relative to the add
+// at 0x662f0); that word is made to name titlefix_apkenv_call instead, which
+// hands a string's calls a java/lang/String and the rest to 0x6e438 as they
+// came.
 static const struct titlefix s_table[] = {
     {
         "ActionRacing3D", 0x2b8b94,
         { 0xe5900070, 0xebf9d6cd, 0xea00000f, 0xe5950028, 0xe3500000, 0x0a000011, 0xeb055ccd, 0xe5953020 },
         8, 3, 0xe5950020,
         "music progress during the first crossfade (ldr r0, [r5, #0x20])",
+        NULL,
+    },
+    {
+        "apkenv", 0x6648c,
+        { 0x00008298, 0x000006b8, 0x00000968, 0x00000a48, 0x00008140, 0x0000661c, 0x00003d74, 0x000040d4 },
+        8, 4, 0,
+        "RoboCop's apkenv: calls on a string (CallObjectMethodA in its JNIEnv)",
+        apkenv_call_object,
     },
 };
+
+#define APKENV_CALL 0x6e438u            // its CallObjectMethodA
+#define APKENV_LITERAL_PC 0x662f8u      // the pc the literal is added to (the add at 0x662f0, + 8)
+#define APKENV_TAG 0x554f424au          // 'JBOU', at word 2 of each of its objects
+
+static const uint32_t s_apkenv_call_head[4] = { 0xe92d40f0, 0xe59fe110, 0xe24dd024, 0xe08fe00e };
+
+int titlefix_apkenv_is_string(void *const *obj)
+{
+    // Its classes and objects start with the address of a heap block; a
+    // string, with the text. Text is four printable bytes; such an address
+    // would be one in 0x20202020..0x7e7e7e7e, where it has no heap.
+    if (!obj || !obj[0])
+        return 0;
+    const unsigned char *first = obj[0];
+    for (int i = 0; i < 4; i++)
+        if (first[i] < 0x20 || first[i] > 0x7e)
+            return 0;
+    return 1;
+}
+
+// java/lang/String, laid out as apkenv lays out a class (the name, then words
+// it reads past it) and an object of it
+static const char *const s_string_class[4] = { "java/lang/String", NULL, NULL, NULL };
+static const void *const s_string_object[4] = { s_string_class, NULL, (const void *)(uintptr_t)APKENV_TAG, NULL };
+
+void *const *titlefix_apkenv_object(void *const *obj)
+{
+    return titlefix_apkenv_is_string(obj) ? (void *const *)s_string_object : obj;
+}
+
+static titlefix_apkenv_fn s_apkenv_call;
+
+void *titlefix_apkenv_call(void *env, void *const *obj, void *method, void *args)
+{
+    return s_apkenv_call(env, titlefix_apkenv_object(obj), method, args);
+}
+
+titlefix_apkenv_fn titlefix_apkenv_next(void)
+{
+    return s_apkenv_call;
+}
+
+void titlefix_apkenv_set_next(titlefix_apkenv_fn fn)
+{
+    s_apkenv_call = fn;
+}
+
+const struct titlefix *titlefix_table(size_t *n)
+{
+    *n = sizeof(s_table) / sizeof(s_table[0]);
+    return s_table;
+}
+
+// The literal that names titlefix_apkenv_call, once the function it stands in
+// for is where this build has it.
+static uint32_t apkenv_call_object(uintptr_t base)
+{
+    const volatile uint32_t *head = (const volatile uint32_t *)(base + APKENV_CALL);
+    for (size_t i = 0; i < sizeof(s_apkenv_call_head) / sizeof(s_apkenv_call_head[0]); i++)
+        if (head[i] != s_apkenv_call_head[i])
+            return 0;
+    const uintptr_t call = base + APKENV_CALL;
+    memcpy(&s_apkenv_call, &call, sizeof(call));
+    titlefix_apkenv_fn ours = titlefix_apkenv_call;
+    uintptr_t to;
+    memcpy(&to, &ours, sizeof(to));
+    return (uint32_t)(to - (base + APKENV_LITERAL_PC));
+}
 
 // Titles that read memory from malloc before writing it, and found zeros on
 // their TouchPad, where the heap was still fresh at that point. Dungeon Hunter:
@@ -149,7 +240,13 @@ int titlefix_apply(const struct titlefix *table, size_t n, const char *exe, uint
             continue;
         }
         const uintptr_t addr = base + table[i].vaddr + 4 * (uintptr_t)table[i].at;
-        if (titlefix_write(addr, table[i].value) != 0) {
+        const uint32_t value = table[i].value_of ? table[i].value_of(base) : table[i].value;
+        if (table[i].value_of && !value) {
+            if (debug())
+                fprintf(stderr, "[titlefix] %s: not fixed (another build)\n", table[i].why);
+            continue;
+        }
+        if (titlefix_write(addr, value) != 0) {
             perror("[titlefix] mprotect");
             continue;
         }

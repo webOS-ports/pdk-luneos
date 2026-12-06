@@ -55,7 +55,7 @@ static uint32_t word(unsigned i)
 
 static struct titlefix entry(void)
 {
-    struct titlefix f = { "Title", VADDR, { 0 }, 4, 1, 0xe5950020, "test" };
+    struct titlefix f = { "Title", VADDR, { 0 }, 4, 1, 0xe5950020, "test", NULL };
     memcpy(f.want, s_words, sizeof(s_words));
     return f;
 }
@@ -242,6 +242,143 @@ static void zeroed_mallocs(void)
     printf("  (malloc gives a freed chunk back at once: %s)\n", reused ? "yes" : "no");
 }
 
+// A value worked out when the title starts: written as it says, and 0 means
+// no fix.
+static uintptr_t s_seen_base;
+static uint32_t value_from_base(uintptr_t base) { s_seen_base = base; return 0x12345678; }
+static uint32_t no_value(uintptr_t base) { (void)base; return 0; }
+
+static void value_worked_out(void)
+{
+    fresh_page();
+    struct titlefix f = entry();
+    f.value_of = value_from_base;
+    CHECK(titlefix_apply(&f, 1, "Title", (uintptr_t)s_page, &s_seg, 1) == 1);
+    CHECK(s_seen_base == (uintptr_t)s_page);
+    CHECK(word(1) == 0x12345678);
+    fresh_page();
+    f.value_of = no_value;
+    CHECK(titlefix_apply(&f, 1, "Title", (uintptr_t)s_page, &s_seg, 1) == 0);
+    CHECK(word(1) == s_words[1]);
+}
+
+// RoboCop's apkenv: its strings, classes and objects as it makes them
+static void apkenv_strings(void)
+{
+    char *text = strdup("com.glu.robocop");
+    void *string[1] = { text };                         // NewStringUTF's
+    // A class: its name's address first, here one RoboCop's apkenv had on the
+    // device (a heap address, which no host's might match; it is not read).
+    void **cls = malloc(4 * sizeof(void *));
+    CHECK(text && cls);
+    if (!text || !cls) {
+        free(cls);
+        free(text);
+        return;
+    }
+    cls[0] = (void *)(uintptr_t)0x0451e968u;
+    void *object[4] = { cls, NULL, (void *)(uintptr_t)0x554f424au, NULL };
+    CHECK(titlefix_apkenv_is_string((void *const *)string));
+    CHECK(!titlefix_apkenv_is_string((void *const *)object));
+    CHECK(!titlefix_apkenv_is_string(NULL));
+    void *empty[1] = { NULL };
+    CHECK(!titlefix_apkenv_is_string((void *const *)empty));
+    char short_text[4] = { 'a', 'b', 'c', '\0' };       // under four bytes: not text
+    void *shortstr[1] = { short_text };
+    CHECK(!titlefix_apkenv_is_string((void *const *)shortstr));
+    char low[5] = { 'a', 'b', 'c', 0x1f, 0 }, high[5] = { 'a', 0x7f, 'c', 'd', 0 };
+    void *lo[1] = { low }, *hi[1] = { high };
+    CHECK(!titlefix_apkenv_is_string((void *const *)lo) && !titlefix_apkenv_is_string((void *const *)hi));
+    char edge[5] = { 0x20, 'b', 'c', 0x7e, 0 };
+    void *ed[1] = { edge };
+    CHECK(titlefix_apkenv_is_string((void *const *)ed));
+    // a string is called on as a java/lang/String of apkenv's kind; an object as itself
+    void *const *as = titlefix_apkenv_object((void *const *)string);
+    CHECK(as != (void *const *)string);
+    CHECK(as && (uintptr_t)as[2] == 0x554f424au);
+    CHECK(as && strcmp(*(const char *const *)as[0], "java/lang/String") == 0);
+    // (whether as itself looks like a string depends on where the library's
+    // data lies: on the device at 0xf7..., never four printable bytes; on a
+    // 64-bit host its low half can be, so that is not checked here)
+    CHECK(titlefix_apkenv_object((void *const *)object) == (void *const *)object);
+    free(cls);
+    free(text);
+}
+
+static void *const *s_called_on;
+static void *s_called_env, *s_called_method, *s_called_args;
+static void *apkenv_stub(void *env, void *const *obj, void *method, void *args)
+{
+    s_called_on = obj;
+    s_called_env = env;
+    s_called_method = method;
+    s_called_args = args;
+    return (void *)0x1234;
+}
+
+// RoboCop's entry, on a stand-in with its words where its apkenv has them:
+// the literal comes to name titlefix_apkenv_call from the add's pc, which
+// calls its CallObjectMethodA; another build is left alone.
+#define APKENV_SPAN 0x6f000u
+static void apkenv_entry(void)
+{
+    size_t n = 0;
+    const struct titlefix *table = titlefix_table(&n), *e = NULL;
+    for (size_t i = 0; i < n; i++)
+        if (strcmp(table[i].exe, "apkenv") == 0)
+            e = &table[i];
+    CHECK(e != NULL);
+    if (!e)
+        return;
+    char *map = mmap(NULL, APKENV_SPAN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(map != MAP_FAILED);
+    if (map == MAP_FAILED)
+        return;
+    static const uint32_t head[4] = { 0xe92d40f0, 0xe59fe110, 0xe24dd024, 0xe08fe00e };
+    const uintptr_t base = (uintptr_t)map;
+    const struct titlefix_seg seg = { base, base + APKENV_SPAN };
+    for (int build = 0; build < 2; build++) {
+        memcpy(map + e->vaddr, e->want, 4 * (size_t)e->nwant);
+        memcpy(map + 0x6e438, head, sizeof(head));
+        if (build == 1)
+            map[0x6e438 + 4] ^= 1;                      // another apkenv: its function not there
+        CHECK(mprotect(map, APKENV_SPAN, PROT_READ | PROT_EXEC) == 0);
+        titlefix_apkenv_set_next(NULL);
+        const int made = titlefix_apply(e, 1, "apkenv", base, &seg, 1);
+        const uint32_t lit = *(const volatile uint32_t *)(map + 0x6649c);
+        if (build == 0) {
+            CHECK(made == 1);
+            titlefix_apkenv_fn ours = titlefix_apkenv_call;
+            uintptr_t want_to;
+            memcpy(&want_to, &ours, sizeof(want_to));
+            CHECK((uint32_t)(base + 0x662f8 + lit) == (uint32_t)want_to);
+            titlefix_apkenv_fn next = titlefix_apkenv_next();
+            uintptr_t next_at;
+            memcpy(&next_at, &next, sizeof(next_at));
+            CHECK(next_at == base + 0x6e438);
+        } else {
+            CHECK(made == 0);
+            CHECK(lit == 0x00008140);
+            CHECK(titlefix_apkenv_next() == NULL);
+        }
+        CHECK(mprotect(map, APKENV_SPAN, PROT_READ | PROT_WRITE) == 0);
+    }
+    munmap(map, APKENV_SPAN);
+    // what titlefix_apkenv_call passes on: env, method and args as they came,
+    // a string as java/lang/String, any other object as itself
+    titlefix_apkenv_set_next(apkenv_stub);
+    char text[] = "com.glu.robocop";
+    void *string[1] = { text };
+    int env, method, args;
+    CHECK(titlefix_apkenv_call(&env, (void *const *)string, &method, &args) == (void *)0x1234);
+    CHECK(s_called_env == &env && s_called_method == &method && s_called_args == &args);
+    CHECK(s_called_on == titlefix_apkenv_object((void *const *)string) && s_called_on != (void *const *)string);
+    void *other[4] = { NULL, NULL, NULL, NULL };
+    titlefix_apkenv_call(&env, (void *const *)other, &method, &args);
+    CHECK(s_called_on == (void *const *)other);
+    titlefix_apkenv_set_next(NULL);
+}
+
 static int run(const char *name, void (*fn)(void))
 {
     const int before = failures;
@@ -262,6 +399,9 @@ int main(void)
     bad += run("binary names", basenames);
     bad += run("zeroed mallocs for the listed titles only", zero_heap_titles);
     bad += run("zeroed mallocs are zeroed, others malloc's own", zeroed_mallocs);
+    bad += run("a value worked out when the title starts", value_worked_out);
+    bad += run("RoboCop's apkenv: its strings told from its objects", apkenv_strings);
+    bad += run("RoboCop's apkenv: its JNIEnv given our call, which calls its own", apkenv_entry);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad != 0;
 }
