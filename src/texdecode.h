@@ -36,7 +36,10 @@ int texdecode_rgba(uint32_t format, int w, int h, const void *src, size_t srclen
 
 // have, a GL_EXTENSIONS string, with TEX_EXT_PVRTC and TEX_EXT_ATC added where
 // it lacks them, in a buffer from malloc(). NULL when it has both (or have is
-// NULL, or there is no memory): then have itself is the answer.
+// NULL, or there is no memory): then have itself is the answer. Each name added
+// is followed by a space, as Mesa's and the Palm drivers' names are: some
+// titles take a name only where a space ends it (N.O.V.A. 2's engine never saw
+// the last one, and found ATC unsupported).
 char *texdecode_extensions(const char *have);
 
 #endif

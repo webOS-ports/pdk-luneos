@@ -405,22 +405,23 @@ char *texdecode_extensions(const char *have)
     for (size_t i = 0; i < N_OURS; i++) {
         missing[i] = !has_word(have, ours[i]);
         if (missing[i])
-            extra += 1 + strlen(ours[i]);   // a space and the name
+            extra += strlen(ours[i]) + 1;   // the name and the space after it
     }
     if (extra == 0)
         return NULL;
-    char *out = malloc(len + extra + 1);
+    char *out = malloc(len + 1 + extra + 1);  // a space to end have's last name
     if (!out)
         return NULL;
     memcpy(out, have, len);
+    if (len && out[len - 1] != ' ')
+        out[len++] = ' ';
     for (size_t i = 0; i < N_OURS; i++) {
         if (!missing[i])
             continue;
-        if (len && out[len - 1] != ' ')
-            out[len++] = ' ';
         size_t n = strlen(ours[i]);
         memcpy(out + len, ours[i], n);
         len += n;
+        out[len++] = ' ';
     }
     out[len] = '\0';
     return out;

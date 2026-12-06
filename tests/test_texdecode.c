@@ -397,21 +397,36 @@ static void test_pvrtc2_alpha_and_small(void)
     CHECK(px(img, 2, 1, 1, 0, 0, 255, 255) && img[2 * 2 * 4] == 0xAB);
 }
 
+// The names in an extension string as N.O.V.A. 2's engine reads them: a name
+// counts only where a space ends it.
+static int engine_sees(const char *list, const char *word)
+{
+    const size_t n = strlen(word);
+    for (const char *p = list; (p = strstr(p, word)) != NULL; p += n)
+        if ((p == list || p[-1] == ' ') && p[n] == ' ')
+            return 1;
+    return 0;
+}
+
 static void test_extensions(void)
 {
+    // each name added ends with a space, as Mesa's do
     char *s = texdecode_extensions("GL_OES_draw_texture GL_OES_matrix_get");
-    CHECK(s && strcmp(s, "GL_OES_draw_texture GL_OES_matrix_get " TEX_EXT_PVRTC " " TEX_EXT_ATC) == 0);
+    CHECK(s && strcmp(s, "GL_OES_draw_texture GL_OES_matrix_get " TEX_EXT_PVRTC " " TEX_EXT_ATC " ") == 0);
+    CHECK(s && engine_sees(s, TEX_EXT_PVRTC) && engine_sees(s, TEX_EXT_ATC));
+    CHECK(s && engine_sees(s, "GL_OES_matrix_get"));       // have's last, now ended too
     free(s);
     // only the missing one is added, and a name that merely contains it does not count
     s = texdecode_extensions(TEX_EXT_PVRTC " GL_X_" TEX_EXT_ATC "_2");
-    CHECK(s && strcmp(s, TEX_EXT_PVRTC " GL_X_" TEX_EXT_ATC "_2 " TEX_EXT_ATC) == 0);
+    CHECK(s && strcmp(s, TEX_EXT_PVRTC " GL_X_" TEX_EXT_ATC "_2 " TEX_EXT_ATC " ") == 0);
     free(s);
-    // a trailing space is not doubled
+    // Mesa's own: every name ends with a space, which is not doubled
     s = texdecode_extensions("GL_A " TEX_EXT_ATC " ");
-    CHECK(s && strcmp(s, "GL_A " TEX_EXT_ATC " " TEX_EXT_PVRTC) == 0);
+    CHECK(s && strcmp(s, "GL_A " TEX_EXT_ATC " " TEX_EXT_PVRTC " ") == 0);
+    CHECK(s && engine_sees(s, TEX_EXT_ATC) && engine_sees(s, TEX_EXT_PVRTC));
     free(s);
     s = texdecode_extensions("");
-    CHECK(s && strcmp(s, TEX_EXT_PVRTC " " TEX_EXT_ATC) == 0);
+    CHECK(s && strcmp(s, TEX_EXT_PVRTC " " TEX_EXT_ATC " ") == 0);
     free(s);
     // both there already: nothing to change
     CHECK(texdecode_extensions(TEX_EXT_ATC " GL_B " TEX_EXT_PVRTC) == NULL);
