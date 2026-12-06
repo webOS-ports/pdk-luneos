@@ -341,6 +341,61 @@ class OverstatedTitle(Launch):
         self.assertEqual(set(self.devices().values()), {"devices=101"})
 
 
+class HardwareIdTitle(Launch):
+    """Orcrest, which picks its screen by PDL_GetHardwareID."""
+
+    APP = "com.badillo.rivera.app.orcrest"
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp, "qemu-arm"), "a") as f:
+            f.write('printf "hw=%s\\n" "$PDL_HARDWARE_ID"\n')
+
+    def game_args(self, shell, *args):
+        return super().game_args(shell, *args)[:-1]  # and the hw= line
+
+    def hw(self, env=None):
+        out = {}
+        for sh in SHELLS:
+            old = os.environ.pop("PDL_HARDWARE_ID", None)
+            try:
+                if env is not None:
+                    os.environ["PDL_HARDWARE_ID"] = env
+                out[sh[0]] = self.launch(sh)[-1]
+            finally:
+                os.environ.pop("PDL_HARDWARE_ID", None)
+                if old is not None:
+                    os.environ["PDL_HARDWARE_ID"] = old
+        return out
+
+    def test_named_title_is_told_it_is_on_a_pre(self):
+        self.assertTrue(SHELLS)
+        self.assertEqual(set(self.hw().values()), {"hw=101"})
+
+    def test_environment_wins(self):
+        self.assertEqual(set(self.hw("501").values()), {"hw=501"})
+
+    def test_pdk_env_wins(self):
+        with open(os.path.join(self.app, "pdk.env"), "w") as f:
+            f.write("PDL_HARDWARE_ID=601\n")
+        self.assertEqual(set(self.hw().values()), {"hw=601"})
+
+    def test_devices_untouched(self):
+        self.assertEqual({self.launch(sh)[-2] for sh in SHELLS}, {"devices="})
+
+
+class HardwareIdLookAlikeTitle(HardwareIdTitle):
+    """Not named, though its name begins with Orcrest's."""
+
+    APP = "com.badillo.rivera.app.orcrest2"
+
+    def test_named_title_is_told_it_is_on_a_pre(self):
+        self.assertEqual(set(self.hw().values()), {"hw="})
+
+    def test_devices_untouched(self):
+        pass
+
+
 class UnlistedTitle(Launch):
     APP = "com.shortwaystudios.hypnotoad2"
 

@@ -262,6 +262,17 @@ if [ -z "$PDK_DEVICES" ]; then
         PDK_DEVICES=701 ;;
     esac
 fi
+# Titles that pick their screen by PDL_GetHardwareID, which libpdl answers
+# -1 (unknown) unless told. Orcrest, told nothing, asks for 480x320 and
+# draws its landscape layout unturned into the upright 320x480 frame the
+# phones' sideways screens are given: the right third was cut off. Told it
+# is on a Pre (101), or a Pre3 (501), it asks for 320x480 and turns its own
+# picture, as on the phones, and fills the panel. PDL_HARDWARE_ID set in
+# the environment or pdk.env wins.
+case "${APPDIR%/}" in
+*/com.badillo.rivera.app.orcrest)
+    export PDL_HARDWARE_ID="${PDL_HARDWARE_ID:-101}" ;;
+esac
 # Titles that bring a libstdc++ of their own and put it ahead of the PDK's
 # (KOReader: its webos-launcher sets LD_LIBRARY_PATH to koreader/libs) have it
 # under the PDK's Mesa too, whose Debian libLLVM asks it for four symbols at
