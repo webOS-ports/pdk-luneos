@@ -185,6 +185,66 @@ static void own_fb_kept(void)
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
+// A title that names its textures itself, as GLQuake does: it binds 1, 2, 3 ...
+// without glGenTextures and fills each. None of them is the frame it draws into.
+static void own_texture_names(void)
+{
+    if (!egl_up()) { printf("  no GLES 1.1 context\n"); failures++; return; }
+    CHECK(pdk_gl_begin(32, 48) == 1);
+    const unsigned char white[4 * 4 * 4] = { 0 };
+    for (GLuint t = 1; t <= 8; t++) {
+        glBindTexture(GL_TEXTURE_2D, t);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    CHECK(glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) == GL_FRAMEBUFFER_COMPLETE_OES);
+    glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(glGetError() == GL_NO_ERROR);
+
+    pdk_gl_present();
+
+    unsigned char px[4];
+    card_pixel(CARD_W / 2, CARD_H / 2, px);
+    CHECK(px[0] == 255 && px[1] == 0 && px[2] == 0);
+    if (px[0] != 255 || px[1] != 0)
+        printf("  centre of card %u,%u,%u,%u\n", px[0], px[1], px[2], px[3]);
+    // and the names a title then asks for are its own too
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    CHECK(t == 9);  // the next after its own, as without the frame
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    pdk_gl_present();
+    card_pixel(CARD_W / 2, CARD_H / 2, px);
+    CHECK(px[0] == 255 && px[1] == 0 && px[2] == 0);
+}
+
+// A title that already has a texture of the frame's name keeps it, and the frame
+// takes another.
+static void frame_name_taken(void)
+{
+    if (!egl_up()) { printf("  no GLES 1.1 context\n"); failures++; return; }
+    const unsigned char black[4 * 4 * 4] = { 0 };
+    glBindTexture(GL_TEXTURE_2D, 0xFFFFFFFEu);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, black);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    CHECK(pdk_gl_begin(32, 48) == 1);
+    glBindTexture(GL_TEXTURE_2D, 0xFFFFFFFEu);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, black);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    CHECK(glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) == GL_FRAMEBUFFER_COMPLETE_OES);
+    glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    pdk_gl_present();
+    unsigned char px[4];
+    card_pixel(CARD_W / 2, CARD_H / 2, px);
+    CHECK(px[0] == 255 && px[1] == 0 && px[2] == 0);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
 static void upright(void) { frame_case(32, 48); }    // drawn with glDrawTexiOES
 static void turned(void)  { frame_case(48, 32); }    // landscape: drawn as a turned quad
 
@@ -208,6 +268,8 @@ int main(void)
     bad += run("frame with alpha 0 presented opaque, turned", turned);
     bad += run("framebuffer 0 bound through eglGetProcAddress is the frame", bind_from_proc);
     bad += run("a title's own framebuffer still bound after the present", own_fb_kept);
+    bad += run("a title naming its own textures 1, 2, 3 ... leaves the frame alone", own_texture_names);
+    bad += run("a title holding the frame's texture name keeps it", frame_name_taken);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
 }

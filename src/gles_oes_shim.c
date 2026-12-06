@@ -562,6 +562,7 @@ static struct {
     void (*bind_tex)(GLenum, GLuint);
     void (*gen_tex)(GLsizei, GLuint *);
     void (*del_tex)(GLsizei, const GLuint *);
+    unsigned char (*is_tex)(GLuint);
     void (*tex_image)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
     void (*tex_parami)(GLenum, GLenum, GLint);
     void (*tex_paramiv)(GLenum, GLenum, const GLint *);
@@ -605,6 +606,7 @@ static int load_gl(void)
     NEXT(gl.bind_tex, "glBindTexture");
     NEXT(gl.gen_tex, "glGenTextures");
     NEXT(gl.del_tex, "glDeleteTextures");
+    NEXT(gl.is_tex, "glIsTexture");
     NEXT(gl.tex_image, "glTexImage2D");
     NEXT(gl.tex_parami, "glTexParameteri");
     NEXT(gl.tex_paramiv, "glTexParameteriv");
@@ -618,7 +620,7 @@ static int load_gl(void)
            gl.rb_storage && gl.fb_rb && gl.fb_tex && gl.status && gl.draw_tex && gl.getiv &&
            gl.viewport && gl.clear && gl.clear_color && gl.color_mask && gl.enable &&
            gl.disable && gl.is_enabled && gl.active_tex && gl.bind_tex && gl.gen_tex &&
-           gl.del_tex && gl.tex_image && gl.tex_parami && gl.tex_paramiv && gl.tex_envi &&
+           gl.del_tex && gl.is_tex && gl.tex_image && gl.tex_parami && gl.tex_paramiv && gl.tex_envi &&
            gl.get_tex_enviv && gl.get_string;
 }
 
@@ -642,6 +644,30 @@ static void off_release(void)
     off_fb = off_tex = off_depth = 0;
     off_active = 0;
     off_ctx = NULL;
+}
+
+// The frame's texture takes the highest name there is (Mesa keeps ~0 for
+// itself), as libgles2frame's objects do, not the lowest free one glGenTextures
+// gives. GLES 1 lets a title bind a name it never generated, and GLQuake's
+// engine (Quake HD) names its textures 1, 2, 3 ... itself: the frame's texture
+// was 1, the title's first upload replaced it, the frame's framebuffer went
+// incomplete and the card showed white. As the highest name in use it also
+// keeps glGenTextures searching from 1 (Mesa 22 otherwise carries on above the
+// highest name in use), so a title is given the names it would have had
+// without the frame. Generated as before where a GL will not create a texture
+// on its first bind, or has the name in use.
+#define FRAME_TEXTURE 0xFFFFFFFEu
+
+static GLuint frame_texture(void)
+{
+    GLuint t = FRAME_TEXTURE;
+    if (!gl.is_tex(t)) {
+        gl.bind_tex(GL_TEXTURE_2D, t);
+        if (gl.is_tex(t))
+            return t;
+    }
+    gl.gen_tex(1, &t);
+    return t;
 }
 
 // Called by the SDL shim after a GL mode-set. Returns 1 when the title now
@@ -671,7 +697,7 @@ int pdk_gl_begin(int w, int h)
 
     GLint saved_tex = 0;
     gl.getiv(GL_TEXTURE_BINDING_2D, &saved_tex);
-    gl.gen_tex(1, &off_tex);
+    off_tex = frame_texture();
     gl.bind_tex(GL_TEXTURE_2D, off_tex);
     gl.tex_image(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     gl.tex_parami(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
