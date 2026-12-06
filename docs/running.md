@@ -146,6 +146,13 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 | `PDL_HARDWARE` | auto | override the reported device name |
 | `PDL_HARDWARE_ID` | auto | override the reported hardware ID |
 
+### Hybrid apps and System V memory
+
+| variable | default | effect |
+|---|---|---|
+| `PDL_HYBRID_FD` | unset | set by `pdk-hybridd`: the plugin's socket to its page. With it, `pdk-run` takes no launch JSON and defaults `SDL_VIDEODRIVER` to `dummy`. See [hybrid.md](hybrid.md) |
+| `PDK_SYSV_SHM` | unset | emulate `shmget`/`shmat`/`shmdt`/`shmctl` in `/dev/shm` when the kernel has no SysV IPC. `pdk-run` sets it for Advanced Chess. See [hybrid.md](hybrid.md) |
+
 ### Debugging
 
 | variable | effect |
