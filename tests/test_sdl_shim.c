@@ -672,6 +672,98 @@ static void filter_gets_fixed_touches(void)
     CHECK(SDL_GetEventFilter() == NULL);
 }
 
+// A motion as sdl12-compat queues it, with its own xrel,yrel.
+static void queue_motion(int xrel, int yrel)
+{
+    queue_event(4, 255, 0, 0);
+    const unsigned xr = (unsigned)xrel, yr = (unsigned)yrel;
+    stub_event[8] = (unsigned char)(xr & 0xff);
+    stub_event[9] = (unsigned char)((xr >> 8) & 0xff);
+    stub_event[10] = (unsigned char)(yr & 0xff);
+    stub_event[11] = (unsigned char)((yr >> 8) & 0xff);
+}
+
+static int rel_is(const unsigned char *ev, int xrel, int yrel)
+{
+    const short xr = (short)(ev[8] | ev[9] << 8), yr = (short)(ev[10] | ev[11] << 8);
+    return xr == xrel && yr == yrel;
+}
+
+// The pointer, mapped, at window position wx,wy
+static void pointer_at(int wx, int wy, int *x, int *y)
+{
+    stub_mouse_x = wx;
+    stub_mouse_y = wy;
+    CHECK(SDL_GetMouseState(x, y) == 1);
+}
+
+// A motion's xrel,yrel lead from the last mouse event the title took to its
+// x,y, as Palm's SDL gave them: Art of Glow finds the stroke a motion
+// continues at x - xrel, y - yrel. A peek, or a filter that keeps the event
+// queued, has not taken it; a filter that drops it has.
+static void motion_rel_from_last_taken(void)
+{
+    pdkshim_mode_w = 720;
+    pdkshim_mode_h = 1612;
+    pdkshim_mode_gl = 1;
+    stub_mouse_buttons = 1;
+    unsetenv("PDK_RELATIVE_MOUSE");
+    unsetenv("PDK_NO_INPUT_SCALE");
+    unsigned char ev[64];
+    int x[6], y[6];
+
+    pointer_at(429, 710, &x[0], &y[0]);
+    queue_event(5, 255, 0, 0);                          // the finger down
+    CHECK(SDL_PollEvent(ev) == 1 && (ev[4] | ev[5] << 8) == x[0]);
+    pointer_at(449, 760, &x[1], &y[1]);
+    CHECK(x[1] != x[0] && y[1] != y[0]);
+    queue_motion(99, -99);
+    CHECK(SDL_PollEvent(ev) == 1 && ev[0] == 4);
+    CHECK((ev[4] | ev[5] << 8) == x[1] && (ev[6] | ev[7] << 8) == y[1]);
+    CHECK(rel_is(ev, x[1] - x[0], y[1] - y[0]));
+    queue_motion(5, 5);                                 // queued before the pointer got here
+    CHECK(SDL_WaitEvent(ev) == 1 && rel_is(ev, 0, 0));
+    int wx, wy;                                         // taken by SDL_WaitEvent too
+    pointer_at(459, 780, &wx, &wy);
+    queue_motion(1, 1);
+    CHECK(SDL_WaitEvent(ev) == 1 && rel_is(ev, wx - x[1], wy - y[1]));
+    x[1] = wx;
+    y[1] = wy;
+
+    const int size = (int)(sizeof(void *) == 8 ? 24 : 20);
+    stub_peep_size = size;
+    pointer_at(469, 800, &x[2], &y[2]);
+    queue_motion(1, 1);
+    CHECK(SDL_PeepEvents(ev, 1, 1, 0xffffffffu) == 1);  // a peek
+    CHECK(rel_is(ev, x[2] - x[1], y[2] - y[1]));
+    CHECK(SDL_PeepEvents(ev, 1, 2, 0xffffffffu) == 1);  // then taken
+    CHECK(rel_is(ev, x[2] - x[1], y[2] - y[1]));
+    stub_peep_size = 20;
+
+    SDL_SetEventFilter(title_filter);
+    pointer_at(489, 840, &x[3], &y[3]);
+    queue_motion(1, 1);
+    filter_keep = 1;                                    // kept: polled later
+    CHECK(stub_run_filter() == 1 && rel_is(filtered, x[3] - x[2], y[3] - y[2]));
+    CHECK(SDL_PollEvent(ev) == 1 && rel_is(ev, x[3] - x[2], y[3] - y[2]));
+    pointer_at(509, 880, &x[4], &y[4]);
+    queue_motion(1, 1);
+    filter_keep = 0;                                    // dropped: the filter took it
+    CHECK(stub_run_filter() == 0 && rel_is(filtered, x[4] - x[3], y[4] - y[3]));
+    stub_event_pending = 0;
+    pointer_at(529, 920, &x[5], &y[5]);
+    queue_motion(1, 1);
+    CHECK(SDL_PollEvent(ev) == 1 && rel_is(ev, x[5] - x[4], y[5] - y[4]));
+    SDL_SetEventFilter(NULL);
+
+    // in relative mouse mode they are sdl12-compat's, scaled
+    setenv("PDK_RELATIVE_MOUSE", "1", 1);
+    queue_motion(40, 40);
+    CHECK(SDL_PollEvent(ev) == 1 && !rel_is(ev, 0, 0));
+    CHECK((short)(ev[8] | ev[9] << 8) > 0 && (short)(ev[10] | ev[11] << 8) > 0);
+    unsetenv("PDK_RELATIVE_MOUSE");
+}
+
 // A title that hides the cursor is told it is hidden, but sdl12-compat keeps
 // it shown, so a fullscreen title is not put in relative mouse mode.
 static void hidden_cursor_kept_from_sdl12compat(void)
@@ -1309,6 +1401,7 @@ int main(void)
     failed += run("a native request gets its device's screen", native_request_gets_its_device_screen);
     failed += run("a native request gets the panel otherwise", native_request_gets_the_panel);
     failed += run("a title's event filter gets touches fixed", filter_gets_fixed_touches);
+    failed += run("a motion's relative move is from the last touch taken", motion_rel_from_last_taken);
     failed += run("video info tells a device title its screen", video_info_tells_the_device_screen);
     failed += run("video info passed through otherwise", video_info_passed_through);
     failed += run("a GLES 2 title gets its frame", gles2_title_gets_its_frame);

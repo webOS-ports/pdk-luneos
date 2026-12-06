@@ -1094,6 +1094,31 @@ static void trace_event(const void *ev, const char *from)
 // the pointer position SDL2 has right now. For a tap that is the position the
 // event refers to; a fast drag can be a frame stale, which is the trade for not
 // having to reimplement sdl12-compat's event translation.
+// PDK_RELATIVE_MOUSE: the title is given sdl12-compat's relative mouse mode.
+static int relative_mouse(void)
+{
+    const char *rel = getenv("PDK_RELATIVE_MOUSE");
+    return rel && *rel && strcmp(rel, "0") != 0;
+}
+
+// The position of the last mouse event the title took. A motion's xrel,yrel
+// are made the way from there to its x,y: Palm's SDL gave them so, and Art of
+// Glow finds the stroke a motion continues at x - xrel, y - yrel, which must
+// be where the last one ended. Scaled apart from x,y, and with x,y read later
+// than the motion was queued, they pointed elsewhere, and a drag drew only the
+// dot of its first touch.
+static int s_taken, s_taken_x, s_taken_y;
+
+static void note_taken(const void *ev)
+{
+    const unsigned char *b = ev;
+    if (!b || (b[0] != SDL12_MOUSEMOTION && b[0] != SDL12_MOUSEBUTTONDOWN && b[0] != SDL12_MOUSEBUTTONUP))
+        return;
+    s_taken_x = (int)((unsigned)b[4] | ((unsigned)b[5] << 8));
+    s_taken_y = (int)((unsigned)b[6] | ((unsigned)b[7] << 8));
+    s_taken = 1;
+}
+
 static void fix_event_coords(void *ev)
 {
     if (!ev) return;
@@ -1133,6 +1158,11 @@ static void fix_event_coords(void *ev)
             xrel = (short)((long)xrel * pdkshim_mode_w / sw);
             yrel = (short)((long)yrel * pdkshim_mode_h / sh);
         }
+        // in relative mouse mode the position does not follow the motion
+        if (s_taken && !relative_mouse()) {
+            xrel = (short)(x - s_taken_x);
+            yrel = (short)(y - s_taken_y);
+        }
         b[8] = (unsigned char)(xrel & 0xff);
         b[9] = (unsigned char)((xrel >> 8) & 0xff);
         b[10] = (unsigned char)(yrel & 0xff);
@@ -1153,7 +1183,7 @@ int SDL_PollEvent(void *event)
 
     for (;;) {
         int r = real(event);
-        if (r > 0) { fix_event_coords(event); trace_event(event, "PollEvent"); }
+        if (r > 0) { fix_event_coords(event); note_taken(event); trace_event(event, "PollEvent"); }
         if (r <= 0 || !drop_resize() || !is_resize(event))
             return r;
         TRACE("dropping SDL_VIDEORESIZE");
@@ -1169,7 +1199,7 @@ int SDL_WaitEvent(void *event)
 
     for (;;) {
         int r = real(event);
-        if (r > 0) { fix_event_coords(event); trace_event(event, "WaitEvent"); }
+        if (r > 0) { fix_event_coords(event); note_taken(event); trace_event(event, "WaitEvent"); }
         if (r <= 0 || !drop_resize() || !is_resize(event))
             return r;
         TRACE("dropping SDL_VIDEORESIZE (wait)");
@@ -1201,6 +1231,8 @@ int SDL_PeepEvents(void *events, int numevents, int action, uint32_t mask)
         for (int i = 0; i < r && i < numevents; i++) {
             unsigned char *ev = (unsigned char *)events + (size_t)i * SDL12_EVENT_SIZE;
             fix_event_coords(ev);
+            if (action == SDL12_GETEVENT)       // a peek leaves it queued
+                note_taken(ev);
             trace_event(ev, "PeepEvents");
         }
     return r;
@@ -1229,7 +1261,10 @@ static int shim_event_filter(const void *event)
         memset(copy + 12, 0, sizeof copy - 12);
         fix_event_coords(copy);
         trace_event(copy, "EventFilter");
-        return f(copy);
+        const int keep = f(copy);
+        if (!keep)                              // taken here: it is not polled
+            note_taken(copy);
+        return keep;
     }
     return f(event);
 }
@@ -1635,8 +1670,7 @@ int SDL_ShowCursor(int toggle)
     static int (*real)(int);
     static int hidden;                          // as the title asked for it
     if (!real) real = (int (*)(int))dlsym(RTLD_NEXT, "SDL_ShowCursor");
-    const char *rel = getenv("PDK_RELATIVE_MOUSE");
-    if (rel && *rel && strcmp(rel, "0") != 0)
+    if (relative_mouse())
         return real ? real(toggle) : 0;
     const int was = hidden ? 0 : 1;
     if (toggle >= 0) {
