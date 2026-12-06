@@ -373,6 +373,7 @@ static void own_size(SDL_Surface *s, int w, int h)
 static SDL_Surface *s_sw;          // the title's screen while it has a frame
 static uint8_t *s_sw_rgba;         // its pixels as the frame takes them
 static int s_sw_refused;           // set while a mode-set is retried without one
+static int s_sw_no_blank;          // set while a flip sets the mode it then draws
 static unsigned s_sw_missed;       // flips that reached no frame
 
 // The GL window's context, which the frame is drawn through. A title may flip
@@ -566,7 +567,9 @@ static int flip_kept(SDL_Surface *s)
         // probe, gl_destroy() setting none), where Palm's SDL had it the one
         // screen. Its mode again, with this surface the screen.
         const struct sw_mode m = k->mode;
+        s_sw_no_blank = 1;               // its own frame follows here at once
         (void)SDL_SetVideoMode(m.w, m.h, m.bpp, m.flags);
+        s_sw_no_blank = 0;
         const SDL_PixelFormat *was = s->format, *now = s_sw ? s_sw->format : NULL;
         if (was && now && s_sw->w == s->w && s_sw->h == s->h && was->BytesPerPixel == now->BytesPerPixel &&
             was->Rmask == now->Rmask && was->Gmask == now->Gmask && was->Bmask == now->Bmask) {
@@ -870,6 +873,14 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
         s_screen_gl = 0;
         TRACE("  -> drawing into its own %dx%d surface (%d bits), turned onto the card",
               asked_w, asked_h, screen->format ? ((SDL_PixelFormat *)screen->format)->BitsPerPixel : 0);
+        // The first frame, still blank, goes out here, on the stack of the
+        // thread that set the mode. Presenting it compiles the frame's shaders
+        // (llvmpipe JITs them with LLVM, deep in the stack), and a title may
+        // flip from a stack of its own: Smart Office flips from its own
+        // threads, whose stacks are blocks of its heap, and LLVM ran off the
+        // end of one into the heap below it.
+        if (!s_sw_no_blank)
+            sw_present();
         return screen;
     }
     if (!s && clamp_w > 0) {

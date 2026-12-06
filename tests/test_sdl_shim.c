@@ -830,7 +830,35 @@ static screen_surface *turned_software_screen(int w, int h, int bpp, uint32_t fl
     unsetenv("PDK_ART_SCREEN");
     unsetenv("PDK_SW_NO_FRAME");
     unsetenv("SDL_RENDER_DRIVER");
-    return (screen_surface *)SDL_SetVideoMode(w, h, bpp, flags);
+    screen_surface *s = (screen_surface *)SDL_SetVideoMode(w, h, bpp, flags);
+    // the mode-set's blank first frame (software_mode_set_shows_a_blank_frame)
+    // is left out of the counts of the tests that flip
+    gl2_uploads = gl2_presents = gl2_presents_no_ctx = stub_swaps = 0;
+    return s;
+}
+
+// The mode-set shows the first frame, blank, on its own thread, where
+// llvmpipe compiles the frame's shaders: Smart Office flips from threads of
+// its own on stacks too small for LLVM.
+static void software_mode_set_shows_a_blank_frame(void)
+{
+    stub_reset();
+    setenv("PDK_SCREEN_WIDTH", "720", 1);
+    setenv("PDK_SCREEN_HEIGHT", "1612", 1);
+    unsetenv("PDK_DEVICES");
+    unsetenv("PDK_ART_SCREEN");
+    unsetenv("PDK_SW_NO_FRAME");
+    unsetenv("SDL_RENDER_DRIVER");
+    gl2_uploads = gl2_presents = gl2_presents_no_ctx = stub_swaps = 0;
+    memset(gl2_up_first, 0xff, sizeof(gl2_up_first));
+    memset(gl2_up_last, 0xff, sizeof(gl2_up_last));
+    screen_surface *s = (screen_surface *)SDL_SetVideoMode(1024, 768, 32, 0);
+    CHECK(s != NULL);
+    CHECK(gl2_uploads == 1 && gl2_up_w == 1024 && gl2_up_h == 768);
+    CHECK(gl2_up_first[0] == 0 && gl2_up_first[1] == 0 && gl2_up_first[2] == 0);
+    CHECK(gl2_up_last[0] == 0 && gl2_up_last[1] == 0 && gl2_up_last[2] == 0);
+    CHECK(stub_swaps == 1 && gl2_presents == 1 && gl2_presents_no_ctx == 0);
+    CHECK(!stub_ctx_taken());                             // let go after it all the same
 }
 
 static void landscape_software_screen_framed(void)
@@ -1241,6 +1269,7 @@ int main(void)
     failed += run("joystick 0 is level without the sensor", level_without_sensor);
     failed += run("a landscape software screen gets a frame", landscape_software_screen_framed);
     failed += run("a flip fills the frame through the palette", software_flip_fills_the_frame);
+    failed += run("a software mode-set shows a blank frame", software_mode_set_shows_a_blank_frame);
     failed += run("a flip that reaches no frame swaps nothing", software_flip_without_frame);
     failed += run("a physical palette change is shown", software_physical_palette);
     failed += run("SDL_DisplayFormat converts to the title's screen", software_display_format);
