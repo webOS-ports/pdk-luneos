@@ -117,6 +117,10 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 | `PDK_ALLOW_RESIZE` | unset | deliver `SDL_VIDEORESIZE` instead of dropping it |
 | `PDK_MODE_CACHE` | unset | reuse the surface when a mode-set is identical |
 | `PDK_NO_VJOY` | unset | disable the virtual accelerometer joystick |
+| `PDK_ACCEL` | on | `0`: joystick 0 reads level instead of the device's accelerometer |
+| `PDK_ACCEL_FLIP` | unset | negate these joystick 0 axes: any of the letters `x`, `y`, `z` |
+| `PDK_SW_NO_FRAME` | unset | leave a landscape software surface upright to sdl12-compat instead of turning it in a frame |
+| `PDK_RELATIVE_MOUSE` | unset | pass a title's `SDL_ShowCursor(0)` on to sdl12-compat, which then puts a fullscreen title in relative mouse mode (taps all land at 0,0 on a touchscreen) |
 
 ### Graphics
 
@@ -141,6 +145,13 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 |---|---|---|
 | `PDL_HARDWARE` | auto | override the reported device name |
 | `PDL_HARDWARE_ID` | auto | override the reported hardware ID |
+
+### Hybrid apps and System V memory
+
+| variable | default | effect |
+|---|---|---|
+| `PDL_HYBRID_FD` | unset | set by `pdk-hybridd`: the plugin's socket to its page. With it, `pdk-run` takes no launch JSON and defaults `SDL_VIDEODRIVER` to `dummy`. See [hybrid.md](hybrid.md) |
+| `PDK_SYSV_SHM` | unset | emulate `shmget`/`shmat`/`shmdt`/`shmctl` in `/dev/shm` when the kernel has no SysV IPC. `pdk-run` sets it for Advanced Chess. See [hybrid.md](hybrid.md) |
 
 ### Debugging
 

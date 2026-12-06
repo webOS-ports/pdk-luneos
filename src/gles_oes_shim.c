@@ -25,7 +25,7 @@ typedef unsigned int GLuint;
 typedef int GLsizei;
 typedef int GLint;
 
-extern void *eglGetProcAddress(const char *name);
+void *eglGetProcAddress(const char *name);
 
 static int verbose(void)
 {
@@ -34,10 +34,41 @@ static int verbose(void)
     return v;
 }
 
+// libEGL's eglGetProcAddress, not ours further down, which would hand back
+// this library's own glBindFramebufferOES for itself.
+typedef void *(*get_proc_fn)(const char *);
+
+static get_proc_fn egl_get_proc(void)
+{
+    static get_proc_fn fn;
+    get_proc_fn f = __atomic_load_n(&fn, __ATOMIC_ACQUIRE);
+    if (f)
+        return f;
+    const void *p = dlsym(RTLD_NEXT, "eglGetProcAddress");
+    if (!p) {
+        void *egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_NOLOAD);
+        if (egl) {
+            p = dlsym(egl, "eglGetProcAddress");
+            dlclose(egl);    // only the reference just taken: the GL library keeps its own
+        }
+    }
+    if (!p)
+        return NULL;
+    memcpy(&f, &p, sizeof(f));
+    __atomic_store_n(&fn, f, __ATOMIC_RELEASE);
+    return f;
+}
+
+static void *real_proc(const char *name)
+{
+    const get_proc_fn f = egl_get_proc();
+    return f ? f(name) : NULL;
+}
+
 static void *resolve(const char *oes, const char *core)
 {
-    void *p = eglGetProcAddress(oes);
-    if (!p) p = eglGetProcAddress(core);
+    void *p = real_proc(oes);
+    if (!p) p = real_proc(core);
     if (!p) p = dlsym(RTLD_DEFAULT, core);
     if (!p)
         fprintf(stderr, "[gles-shim] FATAL: cannot resolve %s / %s\n", oes, core);
@@ -407,6 +438,35 @@ void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat,
         real(target, level, internalformat, width, height, border, imageSize, data);
 }
 
+// Titles choose how to load their art from GL_EXTENSIONS. Asphalt 5 looks for
+// GL_IMG_texture_compression_pvrtc; without it, it creates every track, car and
+// sky texture with no data (all 176 of a race), and the race is drawn black.
+// The formats are decoded above, so name them as the Palm GPUs did. A string
+// that changes (a new context) gets a new copy; earlier copies stay valid, as
+// GL promises for what glGetString returns.
+const unsigned char *glGetString(GLenum name)
+{
+    static const unsigned char *(*real)(GLenum);
+    static const unsigned char *seen;
+    static char *ours;
+    if (!real) {
+        void *s = dlsym(RTLD_NEXT, "glGetString");
+        memcpy(&real, &s, sizeof(real));
+    }
+    const unsigned char *r = real ? real(name) : NULL;
+    if (name != 0x1F03 /* GL_EXTENSIONS */ || !r)
+        return r;
+    if (r != seen) {
+        char *s = texdecode_extensions((const char *)r);
+        ours = s;                           // NULL: Mesa's string has them already
+        seen = r;
+        if (s && verbose())
+            fprintf(stderr, "[gles-shim] GL_EXTENSIONS: adding %s and %s\n",
+                    TEX_EXT_PVRTC, TEX_EXT_ATC);
+    }
+    return ours ? (const unsigned char *)ours : r;
+}
+
 // --- the title's own framebuffer ------------------------------------------
 //
 // A Palm title draws for the screen it asked for (320x480, 1024x768, ...) in
@@ -453,6 +513,17 @@ void glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat,
 #define GL_COLOR_BUFFER_BIT         0x4000
 #define GL_COLOR_CLEAR_VALUE        0x0C22
 #define GL_COLOR_WRITEMASK          0x0C23
+#define GL_COMBINE                  0x8570
+#define GL_COMBINE_RGB              0x8571
+#define GL_COMBINE_ALPHA            0x8572
+#define GL_SRC0_RGB                 0x8580
+#define GL_SRC0_ALPHA               0x8588
+#define GL_OPERAND0_RGB             0x8590
+#define GL_OPERAND0_ALPHA           0x8598
+#define GL_CONSTANT                 0x8576
+#define GL_TEXTURE_ENV_COLOR        0x2201
+#define GL_SRC_COLOR                0x0300
+#define GL_SRC_ALPHA                0x0302
 #define GL_EXTENSIONS               0x1F03
 
 extern void *eglGetCurrentContext(void);
@@ -491,12 +562,16 @@ static struct {
     void (*bind_tex)(GLenum, GLuint);
     void (*gen_tex)(GLsizei, GLuint *);
     void (*del_tex)(GLsizei, const GLuint *);
+    unsigned char (*is_tex)(GLuint);
     void (*tex_image)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
     void (*tex_parami)(GLenum, GLenum, GLint);
     void (*tex_paramiv)(GLenum, GLenum, const GLint *);
     void (*tex_envi)(GLenum, GLenum, GLint);
     void (*get_tex_enviv)(GLenum, GLenum, GLint *);
     const unsigned char *(*get_string)(GLenum);
+    void (*getfv)(GLenum, float *);                         // optional
+    void (*tex_envfv)(GLenum, GLenum, const float *);       // optional
+    void (*get_tex_envfv)(GLenum, GLenum, float *);         // optional
 } gl;
 
 static GLuint off_fb, off_tex, off_depth;
@@ -531,17 +606,21 @@ static int load_gl(void)
     NEXT(gl.bind_tex, "glBindTexture");
     NEXT(gl.gen_tex, "glGenTextures");
     NEXT(gl.del_tex, "glDeleteTextures");
+    NEXT(gl.is_tex, "glIsTexture");
     NEXT(gl.tex_image, "glTexImage2D");
     NEXT(gl.tex_parami, "glTexParameteri");
     NEXT(gl.tex_paramiv, "glTexParameteriv");
     NEXT(gl.tex_envi, "glTexEnvi");
     NEXT(gl.get_tex_enviv, "glGetTexEnviv");
     NEXT(gl.get_string, "glGetString");
+    NEXT(gl.getfv, "glGetFloatv");
+    NEXT(gl.tex_envfv, "glTexEnvfv");
+    NEXT(gl.get_tex_envfv, "glGetTexEnvfv");
     return gl.bind_fb && gl.gen_fb && gl.del_fb && gl.gen_rb && gl.del_rb && gl.bind_rb &&
            gl.rb_storage && gl.fb_rb && gl.fb_tex && gl.status && gl.draw_tex && gl.getiv &&
            gl.viewport && gl.clear && gl.clear_color && gl.color_mask && gl.enable &&
            gl.disable && gl.is_enabled && gl.active_tex && gl.bind_tex && gl.gen_tex &&
-           gl.del_tex && gl.tex_image && gl.tex_parami && gl.tex_paramiv && gl.tex_envi &&
+           gl.del_tex && gl.is_tex && gl.tex_image && gl.tex_parami && gl.tex_paramiv && gl.tex_envi &&
            gl.get_tex_enviv && gl.get_string;
 }
 
@@ -565,6 +644,30 @@ static void off_release(void)
     off_fb = off_tex = off_depth = 0;
     off_active = 0;
     off_ctx = NULL;
+}
+
+// The frame's texture takes the highest name there is (Mesa keeps ~0 for
+// itself), as libgles2frame's objects do, not the lowest free one glGenTextures
+// gives. GLES 1 lets a title bind a name it never generated, and GLQuake's
+// engine (Quake HD) names its textures 1, 2, 3 ... itself: the frame's texture
+// was 1, the title's first upload replaced it, the frame's framebuffer went
+// incomplete and the card showed white. As the highest name in use it also
+// keeps glGenTextures searching from 1 (Mesa 22 otherwise carries on above the
+// highest name in use), so a title is given the names it would have had
+// without the frame. Generated as before where a GL will not create a texture
+// on its first bind, or has the name in use.
+#define FRAME_TEXTURE 0xFFFFFFFEu
+
+static GLuint frame_texture(void)
+{
+    GLuint t = FRAME_TEXTURE;
+    if (!gl.is_tex(t)) {
+        gl.bind_tex(GL_TEXTURE_2D, t);
+        if (gl.is_tex(t))
+            return t;
+    }
+    gl.gen_tex(1, &t);
+    return t;
 }
 
 // Called by the SDL shim after a GL mode-set. Returns 1 when the title now
@@ -594,7 +697,7 @@ int pdk_gl_begin(int w, int h)
 
     GLint saved_tex = 0;
     gl.getiv(GL_TEXTURE_BINDING_2D, &saved_tex);
-    gl.gen_tex(1, &off_tex);
+    off_tex = frame_texture();
     gl.bind_tex(GL_TEXTURE_2D, off_tex);
     gl.tex_image(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     gl.tex_parami(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -799,35 +902,46 @@ void pdk_gl_present(void)
         if (was[i]) gl.disable(caps[i]);
     }
     GLint vp[4], active = GL_TEXTURE0, units = 1, mask[4];
-    float cc[4];
+    float cc[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     gl.getiv(GL_VIEWPORT, vp);
     gl.getiv(GL_ACTIVE_TEXTURE, &active);
     gl.getiv(GL_MAX_TEXTURE_UNITS, &units);
     gl.getiv(GL_COLOR_WRITEMASK, mask);
-    {
-        void (*getfv)(GLenum, float *) = NULL;
-        NEXT(getfv, "glGetFloatv");
-        if (getfv) getfv(GL_COLOR_CLEAR_VALUE, cc); else cc[0] = cc[1] = cc[2] = cc[3] = 0.0f;
-    }
+    if (gl.getfv) gl.getfv(GL_COLOR_CLEAR_VALUE, cc);
     if (units > 8) units = 8;
     unsigned char tex_on[8];
     GLint tex0 = 0, env0 = GL_REPLACE;
+    static const GLenum combine[6] = { GL_COMBINE_RGB, GL_COMBINE_ALPHA, GL_SRC0_RGB,
+                                       GL_SRC0_ALPHA, GL_OPERAND0_RGB, GL_OPERAND0_ALPHA };
+    GLint combine0[6];
+    float env_colour0[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     for (GLint u = 0; u < units; u++) {
         gl.active_tex(GL_TEXTURE0 + (GLenum)u);
         tex_on[u] = gl.is_enabled(GL_TEXTURE_2D);
         if (u == 0) {
             gl.getiv(GL_TEXTURE_BINDING_2D, &tex0);
             gl.get_tex_enviv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, &env0);
+            for (int i = 0; i < 6; i++)
+                gl.get_tex_enviv(GL_TEXTURE_ENV, combine[i], &combine0[i]);
+            if (gl.get_tex_envfv) gl.get_tex_envfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, env_colour0);
             if (!tex_on[u]) gl.enable(GL_TEXTURE_2D);
         } else if (tex_on[u]) {
             gl.disable(GL_TEXTURE_2D);
         }
     }
     gl.active_tex(GL_TEXTURE0);
+    // Put back what is bound, not the frame: a title may present with a
+    // framebuffer of its own bound and draw on into it. apkenv does: its blit
+    // into the frame ends with its portrait FBO bound again, where the game
+    // draws the next frame without binding anything. Where's My Water drew
+    // into the frame instead, and apkenv blitted its FBO, never drawn, over it.
+    GLint was_fb = 0;
+    gl.getiv(GL_FRAMEBUFFER_BINDING_OES, &was_fb);
 
-    // debugging aid: at the 60th frame, what is in the frame and what reached the card
+    // debugging aid: at the first four frames and the 60th, what is in the frame
+    // and what reached the card (a menu may present only a few)
     static unsigned presented;
-    const int probe = verbose() && ++presented == 60;
+    const int probe = verbose() && (++presented <= 4 || presented == 60);
     void (*readpx)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *) = NULL;
     GLenum (*geterr)(void) = NULL;
     if (probe) {
@@ -838,7 +952,7 @@ void pdk_gl_present(void)
         if (readpx) readpx(off_w / 2, off_h / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
         GLint bound = -1;
         gl.getiv(GL_FRAMEBUFFER_BINDING_OES, &bound);
-        fprintf(stderr, "[gles-shim] frame 60: bound fb %d (ours %u), centre of frame %u,%u,%u,%u\n",
+        fprintf(stderr, "[gles-shim] frame %u: bound fb %d (ours %u), centre of frame %u,%u,%u,%u\n", presented,
                 bound, off_fb, px[0], px[1], px[2], px[3]);
     }
 
@@ -847,10 +961,25 @@ void pdk_gl_present(void)
     gl.color_mask(1, 1, 1, 1);
     gl.clear_color(0.0f, 0.0f, 0.0f, 1.0f);
     gl.clear(GL_COLOR_BUFFER_BIT);
-    // keep the card opaque: the compositor would show a title's alpha through it
-    gl.color_mask(1, 1, 1, 0);
+    // The card must come out opaque: the compositor shows a title's alpha
+    // through it. Masking alpha writes off is not enough. The window is XRGB,
+    // and llvmpipe stores each drawn fragment's alpha in the X byte whatever the
+    // mask says, which the compositor then reads as alpha: Quell and Slice It
+    // HD leave alpha 0 in their frames and came out as a black card, every
+    // pixel of the picture right underneath. So the frame gives the colour and
+    // the texture environment's constant gives the alpha (not the primary
+    // colour: Mesa's glDrawTexiOES can read a current colour glColor4f has
+    // not yet reached).
     gl.bind_tex(GL_TEXTURE_2D, off_tex);
-    gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_CONSTANT);
+    gl.tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+    static const float opaque[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    if (gl.tex_envfv) gl.tex_envfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, opaque);
     if (off_rect.rotated)
         draw_turned(dw, dh);
     else
@@ -859,13 +988,16 @@ void pdk_gl_present(void)
         const GLenum e = geterr ? geterr() : 0;
         unsigned char px[4] = { 0, 0, 0, 0 };
         if (readpx) readpx(dw / 2, dh / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
-        fprintf(stderr, "[gles-shim] frame 60: drew %dx%d at %d,%d size %dx%d on %dx%d, error 0x%x, "
-                "centre of card %u,%u,%u,%u\n", off_w, off_h, off_rect.x, off_rect.y, off_rect.w,
+        fprintf(stderr, "[gles-shim] frame %u: drew %dx%d at %d,%d size %dx%d on %dx%d, error 0x%x, "
+                "centre of card %u,%u,%u,%u\n", presented, off_w, off_h, off_rect.x, off_rect.y, off_rect.w,
                 off_rect.h, dw, dh, e, px[0], px[1], px[2], px[3]);
     }
 
-    gl.bind_fb(GL_FRAMEBUFFER_OES, off_fb);
+    gl.bind_fb(GL_FRAMEBUFFER_OES, (GLuint)was_fb);
+    for (int i = 0; i < 6; i++)
+        gl.tex_envi(GL_TEXTURE_ENV, combine[i], combine0[i]);
     gl.tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, env0);
+    if (gl.tex_envfv) gl.tex_envfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, env_colour0);
     gl.bind_tex(GL_TEXTURE_2D, (GLuint)tex0);
     for (GLint u = 0; u < units; u++) {
         gl.active_tex(GL_TEXTURE0 + (GLenum)u);
@@ -897,6 +1029,24 @@ void glBindFramebufferOES(GLenum target, GLuint fb)
     if (!fn) fn = (void (*)(GLenum, GLuint))resolve("glBindFramebufferOES", "glBindFramebuffer");
     if (!fn) return;
     fn(target, (fb == 0 && off_active) ? off_fb : fb);
+}
+
+// A title that takes glBindFramebufferOES from eglGetProcAddress gets ours too,
+// as it would have by linking it. apkenv takes every OES function that way, so
+// its own blit to framebuffer 0 (Where's My Water draws into a portrait FBO of
+// apkenv's, then blits it turned) went to the window past the frame: it never
+// came out upright, the viewport was scaled to the card as if no frame were
+// there, and taps missed. The other names are libEGL's: only this one differs
+// from Mesa's, and a GLES 2 title's core names must stay with libgles2frame.
+void *eglGetProcAddress(const char *name)
+{
+    if (name && strcmp(name, "glBindFramebufferOES") == 0) {
+        void (*own)(GLenum, GLuint) = glBindFramebufferOES;
+        void *p;
+        memcpy(&p, &own, sizeof(p));
+        return p;
+    }
+    return real_proc(name);
 }
 
 void glGetIntegerv(GLenum pname, GLint *params)

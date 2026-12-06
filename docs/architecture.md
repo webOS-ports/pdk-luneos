@@ -151,9 +151,21 @@ webOS exposed the accelerometer as **SDL joystick 0**, and it was always present
 check the result — with no joystick attached they take NULL back and segfault. EA's
 Sims announces it first: `accel is null!`
 
-The shim presents one always-available three-axis device reading level (0 on every
-axis — the neutral position for tilt steering). Real joysticks take precedence;
-`PDK_NO_VJOY=1` disables it. Thirteen `SDL_Joystick*` functions are overridden.
+The shim presents one always-available three-axis device. Real joysticks take
+precedence; `PDK_NO_VJOY=1` disables it. Thirteen `SDL_Joystick*` functions are
+overridden.
+
+Its axes are the device's own accelerometer (`src/accel.c`). When a title opens
+joystick 0 the shim loads libdbus and asks sensorfw for an accelerometer
+session (`com.nokia.SensorService` on the system bus: `loadPlugin`,
+`requestSensor`, then `start` and a 20 ms `setInterval` on the sensor's
+object), and reads its samples from `/run/sensord.sock` without blocking each
+time the title reads an axis. A sample in milli-g becomes Palm's scale, 1 g =
+32768, clamped to a short: axis 0 is x, axis 1 is -y, axis 2 is z. Checked by
+playing TileStorm on a BraX3. Without sensord or libdbus, with `PDK_ACCEL=0`,
+or once sensord closes the stream, every axis reads level (0) as before.
+`PDK_ACCEL_FLIP=xyz` negates any of the three axes for a title or device that
+needs it. Closing the joystick ends the session.
 
 By number of titles touched this is the single widest-reaching fix in the project.
 
@@ -174,6 +186,20 @@ does four things:
    oversized requests (`PDK_NO_CLAMP=1` to disable).
 4. Optionally reuses the existing surface for an identical mode-set
    (`PDK_MODE_CACHE=1`; off by default).
+5. Gives a software title whose mode is landscape on an upright card (a
+   TouchPad title's 1024x768, Anagramarama HD's 800x600) the turned frame a GL
+   title gets. sdl12-compat would scale its surface into the card as it is,
+   a band a third of the card high. Instead the window becomes a GLES 2 one at
+   the card's size, `libgles2frame` makes a frame of the mode's size, and the
+   title draws into a plain surface of the depth it asked for. At each
+   `SDL_Flip`, `SDL_UpdateRect(s)` or physical palette change, that surface is
+   converted to RGBA (`src/swframe.c`), handed to the frame
+   (`pdk_gl2_upload`) and turned onto the card by the swap. Touches map
+   through the frame as a GL title's do. `SDL_GetVideoSurface`,
+   `SDL_DisplayFormat`, `SDL_SetPalette` and `SDL_SetColors` see the title's
+   surface. If the frame cannot be made, the mode is set as before, upright.
+   `PDK_SW_NO_FRAME=1` keeps that for a title. A flip from a thread other than
+   the one holding the GL context reaches no frame and is not shown.
 
 Alongside it, `drop_resize()` swallows `SDL_VIDEORESIZE` events by default. webOS
 apps were always fullscreen at a fixed resolution and never had to handle a

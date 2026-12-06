@@ -1,4 +1,4 @@
-// Software decoders for ATC and 4 bpp PVRTC textures.
+// Software decoders for ATC and PVRTC (2 and 4 bpp) textures.
 //
 // Palm's devices decoded these in their GPUs: the TouchPad's Adreno 220 took
 // ATC, the Pre's PowerVR SGX took PVRTC, and titles shipped their art in the
@@ -22,9 +22,20 @@
 // the pixel, by its modulation value: 0, 3/8, 5/8 or 1 of B; or, when colour
 // A's lowest bit is set, 0, 1/2, 1/2 with alpha 0 ("punch-through"), or 1.
 // Blocks are stored in Morton order.
+//
+// PVRTC 2 bpp works the same way on 8x4 blocks, with colour A's lowest bit
+// choosing how the 32 bits of modulation are read. Clear: one bit per pixel,
+// 0 or 1 of B. Set: two bits for each pixel where x + y is even (values 0, 3/8,
+// 5/8, 1 as above), and each other pixel takes the mean of its stored
+// neighbours - left, right, above and below, across block edges too - or, as
+// the modulation word's lowest bit and then bit 20 say, of only the two beside
+// it or the two above and below it. Those two flag bits are not data: the
+// pixel at (0,0) takes bit 1 for both of its bits, and the one at (4,2) bit 21.
+// There is no punch-through alpha.
 
 #include "texdecode.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define MAX_DIM 4096
@@ -58,6 +69,8 @@ int texdecode_supported(uint32_t format)
     case TEX_ATC_RGBA_INTERPOLATED_ALPHA:
     case TEX_PVRTC_RGB_4BPP:
     case TEX_PVRTC_RGBA_4BPP:
+    case TEX_PVRTC_RGB_2BPP:
+    case TEX_PVRTC_RGBA_2BPP:
         return 1;
     default:
         return 0;
@@ -80,6 +93,11 @@ size_t texdecode_size(uint32_t format, int w, int h)
         if (!is_pow2(w) || !is_pow2(h))
             return 0;
         return (size_t)(w < 8 ? 8 : w) * (size_t)(h < 8 ? 8 : h) / 2;
+    case TEX_PVRTC_RGB_2BPP:
+    case TEX_PVRTC_RGBA_2BPP:
+        if (!is_pow2(w) || !is_pow2(h))
+            return 0;
+        return (size_t)(w < 16 ? 16 : w) * (size_t)(h < 8 ? 8 : h) / 4;
     default:
         return 0;
     }
@@ -247,6 +265,99 @@ static void decode_pvrtc4(int w, int h, const uint8_t *src, uint8_t *out, int op
     }
 }
 
+// PVRTC 2 bpp: the modulation of pixel (x, y) of a pw x ph image, in eighths of
+// colour B. bw x bh blocks; coordinates wrap.
+struct pvr2 {
+    const uint8_t *src;
+    int pw, ph;
+    unsigned bw, bh;
+};
+
+// The block holding pixel (x, y), already wrapped: its modulation word with the
+// flag bits replaced by data as described at the top, and its mode: 0 one bit
+// per pixel, 1 mean of four, 2 of left and right, 3 of above and below.
+static uint32_t pvr2_block(const struct pvr2 *t, int x, int y, int *mode)
+{
+    const uint8_t *blk = t->src + morton((unsigned)x / 8, (unsigned)y / 4, t->bw, t->bh) * 8;
+    uint32_t bits = le32(blk);
+    if (!(le32(blk + 4) & 1u)) {
+        *mode = 0;
+        return bits;
+    }
+    if (bits & 1u) {
+        *mode = (bits & (1u << 20)) ? 3 : 2;
+        bits = (bits & ~(1u << 20)) | ((bits >> 1) & (1u << 20));
+    } else {
+        *mode = 1;
+    }
+    return (bits & ~1u) | ((bits >> 1) & 1u);
+}
+
+// The value stored for pixel (x, y), wrapped into the image, which must be a
+// stored one (x + y even) unless its block has one bit per pixel.
+static int pvr2_stored(const struct pvr2 *t, int x, int y)
+{
+    static const int eighths[4] = { 0, 3, 5, 8 };
+    x = (x + t->pw) % t->pw;
+    y = (y + t->ph) % t->ph;
+    int mode;
+    const uint32_t bits = pvr2_block(t, x, y, &mode);
+    const int lx = x & 7, ly = y & 3;
+    if (mode == 0)
+        return (bits >> (ly * 8 + lx)) & 1u ? 8 : 0;
+    return eighths[(bits >> (2 * (ly * 4 + lx / 2))) & 3u];
+}
+
+static int pvr2_modulation(const struct pvr2 *t, int x, int y)
+{
+    int mode;
+    (void)pvr2_block(t, x, y, &mode);
+    if (mode == 0 || ((x ^ y) & 1) == 0)
+        return pvr2_stored(t, x, y);
+    const int h = pvr2_stored(t, x - 1, y) + pvr2_stored(t, x + 1, y);
+    const int v = pvr2_stored(t, x, y - 1) + pvr2_stored(t, x, y + 1);
+    switch (mode) {
+    case 1: return (h + v + 2) / 4;
+    case 2: return (h + 1) / 2;
+    default: return (v + 1) / 2;
+    }
+}
+
+static void decode_pvrtc2(int w, int h, const uint8_t *src, uint8_t *out, int opaque)
+{
+    const int pw = w < 16 ? 16 : w, ph = h < 8 ? 8 : h;
+    const struct pvr2 t = { src, pw, ph, (unsigned)pw / 8, (unsigned)ph / 4 };
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            // as in decode_pvrtc4, with block centres at 8i + 4, 4j + 2
+            const int px = x - 4, py = y - 2;
+            const int qx = (px + 8) / 8 - 1, qy = (py + 4) / 4 - 1;
+            const int fx = px - 8 * qx, fy = py - 4 * qy;
+            const unsigned i0 = (unsigned)(qx + (int)t.bw) % t.bw, i1 = (i0 + 1) % t.bw;
+            const unsigned j0 = (unsigned)(qy + (int)t.bh) % t.bh, j1 = (j0 + 1) % t.bh;
+            const unsigned bi[4] = { i0, i1, i0, i1 }, bj[4] = { j0, j0, j1, j1 };
+            const int wt[4] = { (8 - fx) * (4 - fy), fx * (4 - fy), (8 - fx) * fy, fx * fy };
+            int ca[4] = { 0, 0, 0, 0 }, cb[4] = { 0, 0, 0, 0 };
+            for (int n = 0; n < 4; n++) {
+                const uint32_t colour = le32(src + morton(bi[n], bj[n], t.bw, t.bh) * 8 + 4);
+                int a[4], b[4];
+                pvrtc_colour(colour, 0, a);
+                pvrtc_colour(colour, 1, b);
+                for (int k = 0; k < 4; k++) {
+                    ca[k] += a[k] * wt[n];
+                    cb[k] += b[k] * wt[n];
+                }
+            }
+            const int f = pvr2_modulation(&t, x, y);
+            uint8_t *p = out + ((size_t)y * (size_t)w + (size_t)x) * 4;
+            for (int k = 0; k < 4; k++)
+                p[k] = (uint8_t)((ca[k] * (8 - f) + cb[k] * f) / (32 * 8));
+            if (opaque)
+                p[3] = 255;
+        }
+    }
+}
+
 int texdecode_rgba(uint32_t format, int w, int h, const void *src, size_t srclen,
                    uint8_t *out)
 {
@@ -263,7 +374,55 @@ int texdecode_rgba(uint32_t format, int w, int h, const void *src, size_t srclen
     case TEX_PVRTC_RGBA_4BPP:
         decode_pvrtc4(w, h, (const uint8_t *)src, out, format == TEX_PVRTC_RGB_4BPP);
         return 0;
+    case TEX_PVRTC_RGB_2BPP:
+    case TEX_PVRTC_RGBA_2BPP:
+        decode_pvrtc2(w, h, (const uint8_t *)src, out, format == TEX_PVRTC_RGB_2BPP);
+        return 0;
     default:
         return -1;
     }
+}
+
+// --- the extension string ---------------------------------------------------
+
+static int has_word(const char *list, const char *word)
+{
+    const size_t n = strlen(word);
+    for (const char *p = list; (p = strstr(p, word)) != NULL; p += n)
+        if ((p == list || p[-1] == ' ') && (p[n] == ' ' || p[n] == '\0'))
+            return 1;
+    return 0;
+}
+
+char *texdecode_extensions(const char *have)
+{
+    static const char *const ours[] = { TEX_EXT_PVRTC, TEX_EXT_ATC };
+    enum { N_OURS = sizeof ours / sizeof ours[0] };
+    if (!have)
+        return NULL;
+    int missing[N_OURS];
+    size_t len = strlen(have), extra = 0;
+    for (size_t i = 0; i < N_OURS; i++) {
+        missing[i] = !has_word(have, ours[i]);
+        if (missing[i])
+            extra += strlen(ours[i]) + 1;   // the name and the space after it
+    }
+    if (extra == 0)
+        return NULL;
+    char *out = malloc(len + 1 + extra + 1);  // a space to end have's last name
+    if (!out)
+        return NULL;
+    memcpy(out, have, len);
+    if (len && out[len - 1] != ' ')
+        out[len++] = ' ';
+    for (size_t i = 0; i < N_OURS; i++) {
+        if (!missing[i])
+            continue;
+        size_t n = strlen(ours[i]);
+        memcpy(out + len, ours[i], n);
+        len += n;
+        out[len++] = ' ';
+    }
+    out[len] = '\0';
+    return out;
 }
