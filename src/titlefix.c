@@ -150,10 +150,16 @@ static uint32_t apkenv_call_object(uintptr_t base)
 // ObjectManager's constructor (GameAlloc, that is malloc, of 108 bytes) leaves
 // its object array and count unset and flushes them at once; given a chunk
 // freed by the libraries that came before it, the count was not 0 and the
-// array NULL: SIGSEGV at 0x2d2cc in ObjectManager::Flush. Their mallocs are
-// given zeroed, as calloc's, from the start of main on; any other title's
-// are malloc's own.
+// array NULL: SIGSEGV at 0x2d2cc in ObjectManager::Flush. Jump O'Clock
+// (clockwork.exe): CFileMgr_Palm::ReadPathInfo (0x3f61c) takes its folder from
+// readlink("/proc/self/exe") into the file manager's buffer, which readlink
+// does not end with a NUL, and cuts at the last '/' strrchr finds: past the
+// path when the buffer held one already, and the game looked for
+// clockwork.exe/clockwork.big, failed its OnInit and died in OnFree (SIGSEGV
+// at 0xcae0). Their mallocs are given zeroed, as calloc's, from the start of
+// main on; any other title's are malloc's own.
 static const char *const s_zero_heap[] = {
+    "clockwork.exe",
     "dungeonhunter",
 };
 

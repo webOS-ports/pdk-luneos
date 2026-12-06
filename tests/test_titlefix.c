@@ -190,6 +190,8 @@ void *__libc_malloc(size_t n);
 static void zero_heap_titles(void)
 {
     CHECK(titlefix_zero_heap("dungeonhunter"));
+    CHECK(titlefix_zero_heap("clockwork.exe"));
+    CHECK(!titlefix_zero_heap("clockwork"));
     CHECK(!titlefix_zero_heap("DungeonHunter"));
     CHECK(!titlefix_zero_heap("dungeonhunter2"));
     CHECK(!titlefix_zero_heap("ActionRacing3D"));
