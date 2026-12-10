@@ -130,6 +130,59 @@ class Launch(unittest.TestCase):
         self.check(['{"event":"launch"}', "-v"], ['[{"event":"launch"}]', "[-v]"])
 
 
+class ScriptMain(Launch):
+    """A title whose main is a start.sh that execs its binary (Worms)."""
+
+    def write(self, name, data, mode=0o644):
+        path = os.path.join(self.app, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        os.chmod(path, mode)
+
+    def run_main(self, script, binary=b"\x7fELF\x01\x01\x01"):
+        self.write("start.sh", script, 0o755)
+        if binary is not None:
+            self.write("Worms", binary)
+        out = {}
+        for sh in SHELLS:
+            env = dict(os.environ, PDK_PREFIX=self.tmp)
+            r = subprocess.run(sh + [PDK_RUN, self.app, "start.sh"], env=env,
+                               capture_output=True, text=True, timeout=30, check=True)
+            out[sh[0]] = r.stdout.splitlines()[-2]
+        return set(out.values())
+
+    def path(self, name):
+        return {"[" + os.path.join(self.app, name) + "]"}
+
+    def test_marmalade_start_sh_runs_its_binary(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\n\ncd `dirname $0`\nexec "./Worms"\n'),
+                         self.path("Worms"))
+
+    def test_unquoted_with_script_arguments(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\ncd "$(dirname "$0")"\nexec ./Worms "$@"\n'),
+                         self.path("Worms"))
+
+    def test_target_not_elf_keeps_the_script(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\nexec "./Worms"\n', b"#!/bin/sh\n"),
+                         self.path("start.sh"))
+
+    def test_missing_target_keeps_the_script(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\nexec "./Worms"\n', None),
+                         self.path("start.sh"))
+
+    def test_other_exec_arguments_keep_the_script(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\nexec "./Worms" -x\n'),
+                         self.path("start.sh"))
+
+    def test_path_outside_the_app_keeps_the_script(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\nexec "./../Worms"\n'),
+                         self.path("start.sh"))
+
+    def test_elf_main_untouched(self):
+        self.write("game", b"\x7fELF\x01\x01\x01")
+        self.assertEqual({self.launch(sh)[-2] for sh in SHELLS}, self.path("game"))
+
+
 class PreTitle(Launch):
     """A title on the list of Pre titles without a metadata.json."""
 

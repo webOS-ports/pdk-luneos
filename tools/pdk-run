@@ -81,6 +81,28 @@ fi
 BINDIR=$(dirname "$BIN")
 BINNAME=$(basename "$BIN")
 
+# Some titles name a shell script as their main: Marmalade (.s3e) titles such
+# as EA's Worms ship a start.sh that only does cd `dirname $0`; exec "./Worms".
+# webOS ran that with its own shell. Here the game has to go through the armel
+# loader, which cannot run a script ("start.sh: file too short"), and the
+# binary the script names has no executable bit anyway. Run what the script
+# execs instead, when it is that simple: one exec of an ELF file beside the
+# script, given at most the script's own arguments. Anything else is left as it
+# came.
+script_target() {
+    IFS= read -r first < "$1" 2>/dev/null || return 0
+    case "$first" in '#!'*) ;; *) return 0 ;; esac
+    sed -n 's/^[[:space:]]*exec[[:space:]]\{1,\}"\{0,1\}\.\/\([A-Za-z0-9._+-]\{1,\}\)"\{0,1\}\([[:space:]]\{1,\}"\$@"\)\{0,1\}[[:space:]]*$/\1/p' "$1" | tail -n 1
+}
+if [ -f "$APPDIR/$BIN" ]; then
+    target=$(script_target "$APPDIR/$BIN")
+    if [ -n "$target" ] && [ -f "$APPDIR/$BINDIR/$target" ] &&
+       [ "$(dd if="$APPDIR/$BINDIR/$target" bs=1 skip=1 count=3 2>/dev/null)" = ELF ]; then
+        BINNAME=$target
+    fi
+    unset target
+fi
+
 # apkenv packages run an Android NDK game through apkenv's own copy of
 # Android's linker, with the Android 2.3 libraries they ship in libs/webos.
 # Two things a TouchPad did not have stop that linker here, so an apkenv title
