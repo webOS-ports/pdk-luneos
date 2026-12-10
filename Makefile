@@ -50,9 +50,9 @@ $(OUT):
 # "undefined symbol: curl_easy_init". --no-as-needed keeps them recorded even
 # though this libpdl does not call into them itself.
 $(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c \
-                  src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h src/sysv_shm.c | $(OUT)
+                  src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h src/sysv_shm.c src/meminfo.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c src/pmlog_lock.c \
-	    src/pdl_js.c src/hybrid_wire.c src/sysv_shm.c -ldl -lpthread \
+	    src/pdl_js.c src/hybrid_wire.c src/sysv_shm.c src/meminfo.c -ldl -lpthread \
 	    -L$(SYSROOT)/usr/lib -Wl,--no-as-needed \
 	    -l:libcurl.so.4 -l:libssl.so.0.9.8 -l:libcrypto.so.0.9.8 -l:libsqlite3.so.0
 
@@ -198,7 +198,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
       $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local \
       $(OUT)/test_cxxarmel $(OUT)/test_cxxarmel_deb $(OUT)/test_glsl_fixup $(OUT)/test_pdl_js \
       $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin $(OUT)/test_sysv_shm \
-      $(OUT)/sysvtest/libPmLogLib.so
+      $(OUT)/sysvtest/libPmLogLib.so $(OUT)/test_meminfo
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_glsl_fixup
@@ -214,6 +214,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_pdl_js
 	python3 tests/test_hybridd.py $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin
 	$(OUT)/test_sysv_shm $(OUT)/sysvtest/libPmLogLib.so
+	$(OUT)/test_meminfo
 	$(OUT)/test_titlefix
 	cd $(OUT) && ./test_accel
 	$(OUT)/test_swframe
@@ -422,12 +423,12 @@ $(OUT)/test_pmlog_lock: tests/test_pmlog_lock.c $(OUT)/pmlogtest/libpmloglock.so
 
 # libpdl for the host, in front of the same libPmLogLib stub
 $(OUT)/pdltest/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c \
-                          src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h src/sysv_shm.c \
+                          src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h src/sysv_shm.c src/meminfo.c \
                           $(OUT)/pmlogtest/libPmLogLib.so
 	mkdir -p $(OUT)/pdltest/app
 	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libpdl.so -o $@ \
 	    src/libpdl.c src/present_geom.c src/pmlog_lock.c src/pdl_js.c src/hybrid_wire.c src/sysv_shm.c \
-	    $(OUT)/pmlogtest/libPmLogLib.so -ldl -lpthread \
+	    src/meminfo.c $(OUT)/pmlogtest/libPmLogLib.so -ldl -lpthread \
 	    -Wl,-rpath,'$$ORIGIN/../pmlogtest'
 
 $(OUT)/pdltest/libifaddrsstub.so: tests/ifaddrs_stub.c
@@ -516,6 +517,9 @@ $(OUT)/hybridtest/fake_plugin: tests/hybrid_fake_plugin.c src/pdl_js.c src/hybri
 # without), and a libPmLogLib.so of its own whose calls are left alone
 $(OUT)/test_sysv_shm: tests/test_sysv_shm.c src/sysv_shm.c | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -pthread -o $@ tests/test_sysv_shm.c src/sysv_shm.c -ldl
+
+$(OUT)/test_meminfo: tests/test_meminfo.c src/meminfo.c | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_meminfo.c -ldl
 
 $(OUT)/sysvtest/libPmLogLib.so: tests/sysv_pmlog_standin.c | $(OUT)
 	mkdir -p $(dir $@)
