@@ -172,5 +172,9 @@ Under `qemu-user` the GPU is out of reach whatever the sysroot holds: freedreno
 needs msm DRM ioctls that qemu does not translate. That is why arm64 runs
 natively by default.
 
+On halium devices the GPU's driver is Android's, for the device's own
+architecture only. `PDK_HWGL=1` forwards a title's GL to a helper that makes it
+there: Quake HD went from 21.6 to 103.4 fps on the BraX3. See [hwgl.md](hwgl.md).
+
 Not tried: freedreno on the TouchPad's Adreno 220 (a2xx), and a hardware driver
 in the installer's download, which today brings only Debian's Mesa.

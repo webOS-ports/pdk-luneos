@@ -495,6 +495,14 @@ case "$NATIVE_OK" in
             [ -d "$d" ] && SYSLIBS="$SYSLIBS:$d"
         done
         [ -n "$APKENV" ] && [ -d "$SYSROOT/usr/lib/glfwd" ] && SYSLIBS="$SYSROOT/usr/lib/glfwd:$SYSLIBS"
+        # PDK_HWGL=1: EGL and GLES from usr/lib/hwgl, which hand every call to
+        # pdk-hwgl, a helper built for the device itself (aarch64, or armhf)
+        # that makes it on the GPU through the system's own driver (src/hwgl).
+        # Experimental, so opt-in.
+        if [ "$PDK_HWGL" = 1 ] && [ -d "$SYSROOT/usr/lib/hwgl" ] && [ -x "$PDK/pdk-hwgl" ]; then
+            SYSLIBS="$SYSROOT/usr/lib/hwgl:$SYSLIBS"
+            export PDK_HWGL_HELPER="${PDK_HWGL_HELPER:-$PDK/pdk-hwgl}"
+        fi
         export LD_LIBRARY_PATH="$SYSLIBS:$APPDIR:$APPDIR/$BINDIR"
         # Same story for Mesa: its DRI driver directory and glvnd's EGL vendor
         # directory are compiled in as absolute paths, so natively they resolve

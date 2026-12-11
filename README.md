@@ -118,6 +118,7 @@ See [docs/building.md](docs/building.md) and [docs/running.md](docs/running.md).
 | [hybrid.md](docs/hybrid.md) | PDK plugins inside Mojo and Enyo web apps |
 | [compatibility.md](docs/compatibility.md) | The catalogue, test methodology, fixes ranked by titles recovered |
 | [graphics.md](docs/graphics.md) | EGL/Mesa, the GLES-profile problem, performance |
+| [hwgl.md](docs/hwgl.md) | Hardware GL on halium devices through a forwarding helper (experimental) |
 | [pipc.md](docs/pipc.md) | The luna-sysmgr PIpc wire protocol and the recovered 3.0.5 message IDs |
 | [reverse-engineering.md](docs/reverse-engineering.md) | How the Palm binaries were analysed, and what may not be redistributed |
 | [yocto.md](docs/yocto.md) | The `yocto/` layer: building the sysroot inside a LuneOS build |
@@ -139,6 +140,8 @@ src/gl_forward.c          glfwd/libGLESv2.so, libGLESv1_CM.so: GL for apkenv tit
 src/egl_forward.c         glfwd/libEGL_title.so: EGL for titles that wrap EGL themselves
 src/cxxarmel.c            libcxxarmel.so: libstdc++ symbol versions Debian armel asks for
 src/selfexe.c             libselfexe.so: /proc/self/exe as the title under the loader
+src/hwgl/                 hwgl/libhwgl.so and pdk-hwgl: GL on a halium device's GPU
+                          through a helper of the device's architecture (PDK_HWGL=1)
 src/titlefix.c            libtitlefix.so: run-time fixes for single titles
 src/present_geom.c        shared: placing a title's frame on the card
 src/hybridd.c             pdk-hybridd: runs hybrid apps' PDK plugins for their pages

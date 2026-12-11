@@ -1,0 +1,13 @@
+# LeakSanitizer: what the host's EGL and Mesa keep for a display the helper
+# never terminates (it exits when the title goes). Ours stays checked.
+leak:libEGL_mesa.so
+leak:libgallium-
+leak:libGLX_mesa.so
+leak:libEGL.so
+leak:libGLdispatch.so
+leak:libvulkan
+leak:libdrm
+leak:libLLVM
+# the loader's own records of what Mesa dlopens (seen with Yocto's glibc 2.43)
+leak:_dl_map_object_deps
+leak:add_to_global_resize
