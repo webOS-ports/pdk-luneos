@@ -3,8 +3,9 @@
 #
 #   pdk-run <app-dir> <main-binary-relative-to-app-dir> [args...]
 #
-# Installed apps call this from their pdk-launch wrapper. Everything the games
-# need that differs from a normal native app is set here.
+# SAM runs this for "pdk" and "game" apps; install-games.sh installs a pdk-launch
+# wrapper that calls it instead. Everything the games need that differs from a
+# normal native app is set here.
 
 # sam hands a title its launch parameters as one JSON argument, with its own
 # bookkeeping added: {"event":"launch","displayAffinity":0,"appId":...,
@@ -427,13 +428,11 @@ find_qemu() {
     return 1
 }
 
-# aarch64 is opt-in (PDK_NATIVE=1), not automatic. AArch32 support is necessary
-# but not sufficient: on sargo (halium 4.9) the loader runs, and so does a modern
-# sysroot binary like curl, yet a 2010 PDK game dies with "invalid copy" before
-# reaching any of our code - while the same binary runs fine under qemu. PineTab2
-# (6.6) does execute them natively. Nothing cheap distinguishes the two, and
-# guessing wrong costs every game on the device, so default to the path that
-# always works and let a known-good device ask for the faster one.
+# aarch64 runs natively by default, PDK_QEMU=1 forces emulation. It was opt-in
+# for a while, after a title on sargo died with "invalid copy" natively and ran
+# under qemu. That message is the game's own anti-piracy check, not a loader or
+# kernel failure: other titles run natively on sargo, as on PineTab2. The
+# probe below still falls back to qemu where the kernel cannot run 32-bit code.
 NATIVE_OK=no
 case "$(uname -m)" in
   armv7*|armv8l) NATIVE_OK=yes ;;
