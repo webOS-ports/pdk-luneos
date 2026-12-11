@@ -550,6 +550,14 @@ case "$NATIVE_OK" in
         if [ -x "./$BINNAME" ] && [ -n "$INTERP" ] && [ "$INTERP" = "$(readlink -f "$LOADER")" ]; then
             exec ${PERSONA:+"$PERSONA"} "$ARGV0" "$@"
         fi
+        # Through the loader, libselfexe makes /proc/self/exe the game again,
+        # for the engines above. That is every title on an image without
+        # /lib/ld-linux.so.3 (16 titles that ran on the BraX3 died at launch
+        # on such a Q25), and every one whose binary is not executable.
+        if [ -f "$SYSROOT/usr/lib/libselfexe.so" ] && [ "$PDK_SELFEXE" != 0 ]; then
+            export PDK_SELF_EXE="$ARGV0" PDK_SELF_LOADER="$LOADER"
+            export LD_PRELOAD="$SYSROOT/usr/lib/libselfexe.so${LD_PRELOAD:+:$LD_PRELOAD}"
+        fi
         exec ${PERSONA:+"$PERSONA"} "$LOADER" --library-path "$LD_LIBRARY_PATH" "$ARGV0" "$@"
     fi
     echo "pdk-run: no loader in $SYSROOT, falling back to emulation" >&2

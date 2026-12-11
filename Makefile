@@ -35,7 +35,7 @@ HOSTCFLAGS := -O2 -Wall -static
 
 ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
                $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so $(OUT)/libtitlefix.so $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
-               $(OUT)/glfwd/libEGL_title.so $(OUT)/libcxxarmel.so
+               $(OUT)/glfwd/libEGL_title.so $(OUT)/libcxxarmel.so $(OUT)/libselfexe.so
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -126,6 +126,10 @@ $(OUT)/libcxxarmel.so: src/cxxarmel.c src/cxxarmel.map | $(OUT)
 $(OUT)/libtitlefix.so: src/titlefix.c src/titlefix.h | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libtitlefix.so -o $@ src/titlefix.c
 
+# /proc/self/exe as the title for one started through the loader (src/selfexe.c)
+$(OUT)/libselfexe.so: src/selfexe.c src/selfexe.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libselfexe.so -o $@ src/selfexe.c -ldl
+
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -funwind-tables -shared -o $@ $< -ldl
@@ -157,6 +161,7 @@ install: $(ARM_TARGETS)
 	install -m 0644 $(OUT)/libvfpvec.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libgles2frame.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libtitlefix.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libselfexe.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libcxxarmel.so $(SYSROOT)/usr/lib/
 	install -d $(SYSROOT)/usr/lib/glfwd
 	install -m 0644 $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
@@ -173,7 +178,7 @@ EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
 DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
 DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so \
              libgles2frame.so libtitlefix.so glfwd/libGLESv2.so glfwd/libGLESv1_CM.so \
-             glfwd/libEGL_title.so libcxxarmel.so
+             glfwd/libEGL_title.so libcxxarmel.so libselfexe.so
 
 dist: $(DIST)
 
@@ -198,7 +203,9 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
       $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local \
       $(OUT)/test_cxxarmel $(OUT)/test_cxxarmel_deb $(OUT)/test_glsl_fixup $(OUT)/test_pdl_js \
       $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin $(OUT)/test_sysv_shm \
-      $(OUT)/sysvtest/libPmLogLib.so $(OUT)/test_meminfo
+      $(OUT)/sysvtest/libPmLogLib.so $(OUT)/test_meminfo \
+      $(OUT)/test_selfexe $(OUT)/selfexetest/libselfexe.so $(OUT)/selfexetest/selfexe_probe \
+      $(OUT)/selfexetest/selfexe_probe_lost
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_glsl_fixup
@@ -215,6 +222,8 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	python3 tests/test_hybridd.py $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin
 	$(OUT)/test_sysv_shm $(OUT)/sysvtest/libPmLogLib.so
 	$(OUT)/test_meminfo
+	$(OUT)/test_selfexe $(OUT)/selfexetest/libselfexe.so $(OUT)/selfexetest/selfexe_probe \
+	    $(OUT)/selfexetest/selfexe_probe_lost
 	$(OUT)/test_titlefix
 	cd $(OUT) && ./test_accel
 	$(OUT)/test_swframe
@@ -336,6 +345,22 @@ $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/prese
 
 $(OUT)/test_palm_glattr: tests/test_palm_glattr.c src/palm_glattr.c src/palm_glattr.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_palm_glattr.c src/palm_glattr.c
+
+$(OUT)/test_selfexe: tests/test_selfexe.c src/selfexe.c src/selfexe.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_selfexe.c
+
+$(OUT)/selfexetest/libselfexe.so: src/selfexe.c src/selfexe.h | $(OUT)
+	mkdir -p $(OUT)/selfexetest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -fvisibility=hidden -shared -o $@ src/selfexe.c -ldl
+
+$(OUT)/selfexetest/selfexe_probe: tests/selfexe_probe.c | $(OUT)
+	mkdir -p $(OUT)/selfexetest
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/selfexe_probe.c
+
+# The probe naming an interpreter of the loader's name that is not there.
+$(OUT)/selfexetest/selfexe_probe_lost: $(OUT)/selfexetest/selfexe_probe
+	cp $< $@
+	$(PATCHELF) --set-interpreter /nonexistent/$$(basename $$($(PATCHELF) --print-interpreter $<)) $@
 
 $(OUT)/test_titlefix: tests/test_titlefix.c src/titlefix.c src/titlefix.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -DTITLEFIX_NO_MALLOC -o $@ tests/test_titlefix.c src/titlefix.c
