@@ -40,7 +40,23 @@ enum {
                                   * message carrying all the fds follows */
     HWGL_OP_G_DRAW_ELEMENTS_BUFFER, /* mode, count, type, offset into the
                                   * bound GL_ELEMENT_ARRAY_BUFFER */
+    HWGL_OP_E_SWITCH,            /* draw, read, ctx: make current, no answer;
+                                  * sent before GL calls of another thread */
+    HWGL_OP_E_CREATE_IMAGE,      /* ctx, target, buffer, blob attribs -> id, err */
+    HWGL_OP_E_DESTROY_IMAGE,     /* id -> ok */
+    HWGL_OP_G_EGL_IMAGE_TARGET,  /* 0 texture or 1 renderbuffer, target, image */
+    HWGL_OP_E_BIND_TEX_IMAGE,    /* surface, buffer, 1 bind or 0 release -> ok, err */
 };
+
+/* Calls made in the current context (a swap reads its pixels): the helper
+ * must have the calling thread's context current for them. */
+static inline int hwgl_op_is_gl(uint32_t op)
+{
+    return op < 0x1000 || op == HWGL_OP_G_GET_STRING || op == HWGL_OP_G_ARRAY ||
+           op == HWGL_OP_G_DRAW_ELEMENTS_DATA || op == HWGL_OP_G_SHADER_SOURCE ||
+           op == HWGL_OP_G_DRAW_ELEMENTS_BUFFER || op == HWGL_OP_G_EGL_IMAGE_TARGET ||
+           op == HWGL_OP_E_SWAP || op == HWGL_OP_E_BIND_TEX_IMAGE;
+}
 
 /* HWGL_OP_G_ARRAY: kind, index, size, type, stride, normalized, buffer,
  * then either 0, offset (pointer into the bound buffer)

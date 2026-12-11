@@ -147,6 +147,15 @@ int main(int argc, char **argv)
     stops("glShaderSource with more strings than sent",
           WORDS(HWGL_OP_G_SHADER_SOURCE, 24, 1, 3, 4, 0x6e69616d));
 
+    // ids the helper would index its tables with
+    stops("a context switch past the tables", WORDS(HWGL_OP_E_SWITCH, 20, 0, 0, 0xffffffffu));
+    stops("a context switch a word short", WORDS(HWGL_OP_E_SWITCH, 16, 0, 0));
+    stops("eglCreateImageKHR past the context table",
+          WORDS(HWGL_OP_E_CREATE_IMAGE, 28, 0xffffffffu, 0x30B1, 1, 4, 0x3038));
+    stops("eglCreateImageKHR attributes with no EGL_NONE",
+          WORDS(HWGL_OP_E_CREATE_IMAGE, 32, 1, 0x30B1, 1, 8, 0x30BC, 0));
+    stops("glEGLImageTarget of a third kind", WORDS(HWGL_OP_G_EGL_IMAGE_TARGET, 20, 2, 0x0DE1, 1));
+
     // and a well-formed call is answered: eglInitialize gives ok, 1, 4 or later
     struct helper h = start();
     const uint32_t init[] = { HWGL_OP_E_INIT, 8 };

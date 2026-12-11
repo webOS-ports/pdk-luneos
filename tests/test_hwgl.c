@@ -6,12 +6,25 @@
 // --no-gles1 for an EGL without GLES 1 (distributions' Mesa builds; it may
 // still list GLES 1 configs, and then fails to make the context).
 #define _GNU_SOURCE
+#define EGL_EGLEXT_PROTOTYPES
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES2/gl2.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// Extensions, exported by libhwgl itself.
+void *glMapBufferOES(GLenum, GLenum);
+GLboolean glUnmapBufferOES(GLenum);
+void glGetBufferPointervOES(GLenum, GLenum, void **);
+void glEGLImageTargetTexture2DOES(GLenum, void *);
+void glEGLImageTargetRenderbufferStorageOES(GLenum, void *);
+#define GL_WRITE_ONLY_OES 0x88B9
+#define GL_BUFFER_MAPPED_OES 0x88BC
+#define GL_BUFFER_MAP_POINTER_OES 0x88BD
 
 // GLES 1 entry points: its header and GLES 2's do not mix.
 #define GL_VERTEX_ARRAY 0x8074
@@ -417,6 +430,369 @@ static void test_gles1(void)
     CHECK("GLES 1 context destroyed", eglDestroyContext(s_dpy, ctx) && eglDestroySurface(s_dpy, surf));
 }
 
+static const float LEFT[] = { -1, -1, 0, -1, -1, 1, 0, 1 };
+
+// GL_OES_mapbuffer: what the title writes into the mapping is drawn.
+static void test_mapbuffer(void)
+{
+    EGLSurface surf;
+    EGLContext ctx = make_context(2, &surf);
+    CHECK("context for glMapBufferOES", ctx != EGL_NO_CONTEXT);
+    GLuint pc = program(FS_COLOR);
+    glUseProgram(pc);
+    glUniform4f(glGetUniformLocation(pc, "color"), 0, 1, 0, 1);
+    GLuint b[2];
+    glGenBuffers(2, b);
+    glBindBuffer(GL_ARRAY_BUFFER, b[0]);
+    glBufferData(GL_ARRAY_BUFFER, sizeof LEFT, NULL, GL_DYNAMIC_DRAW);
+    float *m = glMapBufferOES(GL_ARRAY_BUFFER, GL_WRITE_ONLY_OES);
+    CHECK("glMapBufferOES gives memory", m != NULL);
+    void *mp = NULL;
+    GLint mapped = 0;
+    glGetBufferPointervOES(GL_ARRAY_BUFFER, GL_BUFFER_MAP_POINTER_OES, &mp);
+    glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_MAPPED_OES, &mapped);
+    CHECK("glGetBufferPointervOES and GL_BUFFER_MAPPED_OES agree", mp == m && mapped == 1);
+    CHECK("and nothing went wrong", glGetError() == GL_NO_ERROR);
+    CHECK("a second map fails", glMapBufferOES(GL_ARRAY_BUFFER, GL_WRITE_ONLY_OES) == NULL &&
+                                glGetError() == GL_INVALID_OPERATION);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, 4, LEFT);
+    CHECK("glBufferSubData on a mapped buffer fails", glGetError() == GL_INVALID_OPERATION);
+    if (m)
+        memcpy(m, LEFT, sizeof LEFT);
+    CHECK("glUnmapBufferOES", glUnmapBufferOES(GL_ARRAY_BUFFER) == GL_TRUE);
+    glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_MAPPED_OES, &mapped);
+    glGetBufferPointervOES(GL_ARRAY_BUFFER, GL_BUFFER_MAP_POINTER_OES, &mp);
+    CHECK("then unmapped, with no pointer", mapped == 0 && mp == NULL);
+    CHECK("a second unmap fails", glUnmapBufferOES(GL_ARRAY_BUFFER) == GL_FALSE &&
+                                  glGetError() == GL_INVALID_OPERATION);
+    CHECK("a read mapping is not offered", glMapBufferOES(GL_ARRAY_BUFFER, 0x88B8) == NULL &&
+                                           glGetError() == GL_INVALID_ENUM);
+    GLint size = 0;
+    glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &size);
+    CHECK("other buffer parameters come from the helper", size == (GLint)sizeof LEFT);
+    clear(1, 0, 0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    uint8_t p[4], q[4];
+    px(10, 32, p);
+    px(54, 32, q);
+    CHECK("a draw from what was written into the mapping", near(p, 0, 255, 0) && near(q, 255, 0, 0));
+
+    // an index buffer written through a mapping, drawn with a client array:
+    // the guest's copy must hold what was written
+    static const float verts[] = { 9, 9, 9, 9, 9, 9, 9, 9, 0, -1, 1, -1, 0, 1, 1, 1 };
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, verts);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b[1]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, 4 * sizeof(GLushort), NULL, GL_STATIC_DRAW);
+    GLushort *ix = glMapBufferOES(GL_ELEMENT_ARRAY_BUFFER, GL_WRITE_ONLY_OES);
+    for (GLushort i = 0; ix && i < 4; i++)
+        ix[i] = (GLushort)(4 + i);
+    glUnmapBufferOES(GL_ELEMENT_ARRAY_BUFFER);
+    glUniform4f(glGetUniformLocation(pc, "color"), 0, 0, 1, 1);
+    clear(1, 0, 0);
+    glDrawElements(GL_TRIANGLE_STRIP, 4, GL_UNSIGNED_SHORT, NULL);
+    px(54, 32, p);
+    px(10, 32, q);
+    CHECK("glDrawElements from a mapped-and-written index buffer, client array",
+          near(p, 0, 0, 255) && near(q, 255, 0, 0));
+    glDeleteBuffers(2, b);
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(s_dpy, ctx);
+    eglDestroySurface(s_dpy, surf);
+}
+
+// A context made in one thread, drawn with in another, then given back:
+// one thread at a time, as SDL and Android titles do.
+static EGLContext s_hand_ctx;
+static EGLSurface s_hand_surf;
+static int s_hand_ok;
+
+static void *handover_main(void *arg)
+{
+    (void)arg;
+    s_hand_ok = eglGetCurrentContext() == EGL_NO_CONTEXT &&
+                eglMakeCurrent(s_dpy, s_hand_surf, s_hand_surf, s_hand_ctx);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, LEFT);
+    clear(0, 0, 1);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    uint8_t p[4], q[4];
+    px(10, 32, p);
+    px(54, 32, q);
+    s_hand_ok &= near(p, 255, 255, 0) && near(q, 0, 0, 255);
+    s_hand_ok &= eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT) == EGL_TRUE;
+    return NULL;
+}
+
+static void test_handover(void)
+{
+    s_hand_ctx = make_context(2, &s_hand_surf);
+    GLuint pc = program(FS_COLOR);
+    glUseProgram(pc);
+    glUniform4f(glGetUniformLocation(pc, "color"), 1, 1, 0, 1);
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    pthread_t t;
+    pthread_create(&t, NULL, handover_main, NULL);
+    pthread_join(t, NULL);
+    CHECK("a context drawn with in a second thread after the first let go", s_hand_ok);
+    CHECK("and taken back", eglMakeCurrent(s_dpy, s_hand_surf, s_hand_surf, s_hand_ctx));
+    GLint en = 0;
+    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &en);
+    uint8_t p[4];
+    px(54, 32, p);
+    CHECK("with what that thread left in it", en == 1 && near(p, 0, 0, 255));
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(s_dpy, s_hand_ctx);
+    eglDestroySurface(s_dpy, s_hand_surf);
+}
+
+// Contexts current in two threads at once, their calls interleaved.
+static pthread_barrier_t s_bar;
+static EGLContext s_main_ctx;
+static int s_thread_ok, s_thread_busy, s_thread_cur;
+
+static void *thread_main(void *arg)
+{
+    (void)arg;
+    EGLSurface surf;
+    EGLContext ctx = make_context(2, &surf);
+    s_thread_busy = eglMakeCurrent(s_dpy, surf, surf, s_main_ctx) == EGL_FALSE &&
+                    eglGetError() == EGL_BAD_ACCESS;
+    s_thread_cur = eglGetCurrentContext() == ctx && ctx != EGL_NO_CONTEXT;
+    GLuint pc = program(FS_COLOR);
+    glUseProgram(pc);
+    int ok = 1;
+    for (int i = 0; i < 200; i++) {
+        pthread_barrier_wait(&s_bar);
+        clear(0, 0, 1);
+        glUniform4f(glGetUniformLocation(pc, "color"), 1, 1, 0, 1);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, LEFT);
+        pthread_barrier_wait(&s_bar);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        uint8_t p[4], q[4];
+        px(10, 32, p);
+        px(54, 32, q);
+        ok &= near(p, 255, 255, 0) && near(q, 0, 0, 255);
+        pthread_barrier_wait(&s_bar);
+    }
+    s_thread_ok = ok;
+    eglReleaseThread();
+    eglDestroyContext(s_dpy, ctx);
+    eglDestroySurface(s_dpy, surf);
+    return NULL;
+}
+
+static void test_threads(void)
+{
+    EGLSurface surf;
+    s_main_ctx = make_context(2, &surf);
+    CHECK("context for the main thread", s_main_ctx != EGL_NO_CONTEXT);
+    GLuint pc = program(FS_COLOR);
+    glUseProgram(pc);
+    static const float right[] = { 0, -1, 1, -1, 0, 1, 1, 1 };
+    pthread_barrier_init(&s_bar, NULL, 2);
+    pthread_t t;
+    pthread_create(&t, NULL, thread_main, NULL);
+    int ok = 1;
+    for (int i = 0; i < 200; i++) {
+        pthread_barrier_wait(&s_bar);
+        clear(1, 0, 0);
+        glUniform4f(glGetUniformLocation(pc, "color"), 0, 1, 0, 1);
+        pthread_barrier_wait(&s_bar);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, right);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        uint8_t p[4], q[4];
+        px(54, 32, p);
+        px(10, 32, q);
+        ok &= near(p, 0, 255, 0) && near(q, 255, 0, 0);
+        pthread_barrier_wait(&s_bar);
+    }
+    pthread_join(t, NULL);
+    pthread_barrier_destroy(&s_bar);
+    CHECK("a context current in another thread cannot be made current", s_thread_busy);
+    CHECK("eglGetCurrentContext is the thread's own", s_thread_cur && eglGetCurrentContext() == s_main_ctx);
+    CHECK("the other thread draws in its own context", s_thread_ok);
+    CHECK("and this one in its own, between those calls", ok);
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(s_dpy, s_main_ctx);
+    eglDestroySurface(s_dpy, surf);
+}
+
+// A context destroyed while current lives until it is released.
+static void test_destroy_current(void)
+{
+    EGLSurface surf;
+    EGLContext ctx = make_context(2, &surf);
+    CHECK("eglDestroyContext on the current context", eglDestroyContext(s_dpy, ctx));
+    clear(0, 1, 0);
+    uint8_t p[4];
+    px(5, 5, p);
+    CHECK("which still draws until released", near(p, 0, 255, 0));
+    CHECK("cannot be destroyed twice", !eglDestroyContext(s_dpy, ctx) && eglGetError() == EGL_BAD_CONTEXT);
+    CHECK("is released", eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));
+    EGLint v;
+    CHECK("and is then gone", !eglMakeCurrent(s_dpy, surf, surf, ctx) &&
+                              !eglQueryContext(s_dpy, ctx, EGL_CONTEXT_CLIENT_VERSION, &v));
+    eglDestroySurface(s_dpy, surf);
+}
+
+// EGLImages: a texture's image as another texture and as a renderbuffer.
+static void test_image(void)
+{
+    EGLSurface surf;
+    EGLContext ctx = make_context(2, &surf);
+    const char *ext = eglQueryString(s_dpy, EGL_EXTENSIONS);
+    CHECK("EGL_KHR_gl_texture_2D_image is offered", ext && strstr(ext, "EGL_KHR_gl_texture_2D_image"));
+    static const uint8_t red[4 * 4] = { 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255 };
+    GLuint tex[2];
+    glGenTextures(2, tex);
+    glBindTexture(GL_TEXTURE_2D, tex[0]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, red);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    const EGLint ia[] = { EGL_GL_TEXTURE_LEVEL_KHR, 0, EGL_NONE };
+    EGLImageKHR img = eglCreateImageKHR(s_dpy, ctx, EGL_GL_TEXTURE_2D_KHR,
+                                        (EGLClientBuffer)(uintptr_t)tex[0], ia);
+    CHECK("eglCreateImageKHR of a texture", img != EGL_NO_IMAGE_KHR);
+    CHECK("of no texture fails", eglCreateImageKHR(s_dpy, ctx, EGL_GL_TEXTURE_2D_KHR,
+                                                   (EGLClientBuffer)(uintptr_t)999, ia) == EGL_NO_IMAGE_KHR &&
+                                 eglGetError() != EGL_SUCCESS);
+    CHECK("of a native buffer fails", eglCreateImageKHR(s_dpy, EGL_NO_CONTEXT, 0x3140, NULL, NULL) ==
+                                      EGL_NO_IMAGE_KHR && eglGetError() == EGL_BAD_PARAMETER);
+
+    glBindTexture(GL_TEXTURE_2D, tex[1]);
+    glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, img);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (void *)(uintptr_t)4000);
+    CHECK("glEGLImageTargetTexture2DOES of no image raises GL_INVALID_VALUE", glGetError() == GL_INVALID_VALUE);
+    GLuint pt = program(FS_TEX);
+    glUseProgram(pt);
+    glUniform1i(glGetUniformLocation(pt, "tex"), 0);
+    static const float full[] = { -1, -1, 1, -1, -1, 1, 1, 1 };
+    static const float uvs[] = { 0, 0, 1, 0, 0, 1, 1, 1 };
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, full);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uvs);
+    clear(0, 0, 0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    uint8_t p[4];
+    px(32, 32, p);
+    CHECK("glEGLImageTargetTexture2DOES: the image as a second texture", near(p, 255, 0, 0));
+
+    GLuint rb, fb;
+    glGenRenderbuffers(1, &rb);
+    glBindRenderbuffer(GL_RENDERBUFFER, rb);
+    glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, img);
+    glGenFramebuffers(1, &fb);
+    glBindFramebuffer(GL_FRAMEBUFFER, fb);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
+    CHECK("glEGLImageTargetRenderbufferStorageOES: complete framebuffer",
+          glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    glViewport(0, 0, 2, 2);
+    clear(0, 0, 1);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, W, H);
+    clear(0, 0, 0);
+    glBindTexture(GL_TEXTURE_2D, tex[0]);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    px(32, 32, p);
+    CHECK("what is drawn into the renderbuffer is in the texture", near(p, 0, 0, 255));
+    glDisableVertexAttribArray(1);
+    CHECK("eglDestroyImageKHR", eglDestroyImageKHR(s_dpy, img));
+    CHECK("twice fails", !eglDestroyImageKHR(s_dpy, img) && eglGetError() == EGL_BAD_PARAMETER);
+    glBindRenderbuffer(GL_RENDERBUFFER, rb);
+    glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, img);
+    CHECK("and a destroyed image is no image", glGetError() == GL_INVALID_VALUE);
+    // more than the helper has room for at once; each from a texture of its
+    // own, as one that is already an image's (an EGLImage sibling) may not
+    // be made one again (Mali says EGL_BAD_ACCESS, Mesa does not)
+    int made = 1;
+    for (int i = 0; i < 300 && made; i++) {
+        GLuint t;
+        glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D, t);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, red);
+        EGLImageKHR k = eglCreateImageKHR(s_dpy, ctx, EGL_GL_TEXTURE_2D_KHR,
+                                          (EGLClientBuffer)(uintptr_t)t, ia);
+        made = k != EGL_NO_IMAGE_KHR && eglDestroyImageKHR(s_dpy, k);
+        glDeleteTextures(1, &t);
+    }
+    CHECK("a destroyed image's room is used again", made);
+    glDeleteFramebuffers(1, &fb);
+    glDeleteRenderbuffers(1, &rb);
+    glDeleteTextures(2, tex);
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(s_dpy, ctx);
+    eglDestroySurface(s_dpy, surf);
+}
+
+// eglBindTexImage: a pbuffer drawn in as a texture.
+static void test_bind_tex(void)
+{
+    const EGLint ca[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_BIND_TO_TEXTURE_RGBA, EGL_TRUE, EGL_NONE,
+    };
+    EGLConfig cfg;
+    EGLint n = 0;
+    if (!eglChooseConfig(s_dpy, ca, &cfg, 1, &n) || n != 1) {
+        printf("SKIP eglBindTexImage: no config binds to a texture\n");
+        return;
+    }
+    EGLSurface main_surf;
+    EGLContext ctx = make_context(2, &main_surf);
+    const EGLint sa[] = { EGL_WIDTH, 4, EGL_HEIGHT, 4, EGL_TEXTURE_FORMAT, EGL_TEXTURE_RGBA,
+                          EGL_TEXTURE_TARGET, EGL_TEXTURE_2D, EGL_NONE };
+    EGLSurface pb = eglCreatePbufferSurface(s_dpy, cfg, sa);
+    const EGLint xa[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+    EGLContext pctx = eglCreateContext(s_dpy, cfg, EGL_NO_CONTEXT, xa);
+    CHECK("a pbuffer to bind as a texture", pb != EGL_NO_SURFACE && pctx != EGL_NO_CONTEXT &&
+                                            eglMakeCurrent(s_dpy, pb, pb, pctx));
+    clear(1, 0, 1);
+    glFinish();
+    eglMakeCurrent(s_dpy, main_surf, main_surf, ctx);
+    GLuint tex;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    CHECK("eglBindTexImage", eglBindTexImage(s_dpy, pb, EGL_BACK_BUFFER));
+    GLuint pt = program(FS_TEX);
+    glUseProgram(pt);
+    glUniform1i(glGetUniformLocation(pt, "tex"), 0);
+    static const float full[] = { -1, -1, 1, -1, -1, 1, 1, 1 };
+    static const float uvs[] = { 0, 0, 1, 0, 0, 1, 1, 1 };
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, full);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uvs);
+    clear(0, 0, 0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    uint8_t p[4];
+    px(32, 32, p);
+    CHECK("the pbuffer's pixels as a texture", near(p, 255, 0, 255));
+    CHECK("eglReleaseTexImage", eglReleaseTexImage(s_dpy, pb, EGL_BACK_BUFFER));
+    CHECK("eglBindTexImage on a window-less non-surface fails",
+          !eglBindTexImage(s_dpy, EGL_NO_SURFACE, EGL_BACK_BUFFER) && eglGetError() == EGL_BAD_SURFACE);
+    CHECK("eglCreatePixmapSurface: no pixmaps",
+          eglCreatePixmapSurface(s_dpy, cfg, 0, NULL) == EGL_NO_SURFACE &&
+          eglGetError() == EGL_BAD_NATIVE_PIXMAP);
+    glDisableVertexAttribArray(1);
+    glDeleteTextures(1, &tex);
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(s_dpy, pctx);
+    eglDestroyContext(s_dpy, ctx);
+    eglDestroySurface(s_dpy, pb);
+    eglDestroySurface(s_dpy, main_surf);
+}
+
 int main(int argc, char **argv)
 {
     const int gles1 = !(argc > 1 && !strcmp(argv[1], "--no-gles1"));
@@ -425,6 +801,12 @@ int main(int argc, char **argv)
     CHECK("eglInitialize through the helper", s_dpy != EGL_NO_DISPLAY && eglInitialize(s_dpy, &major, &minor));
     CHECK("EGL 1.4 or later", major > 1 || (major == 1 && minor >= 4));
     test_gles2();
+    test_mapbuffer();
+    test_handover();      // before test_threads: that one is for good
+    test_threads();
+    test_destroy_current();
+    test_image();
+    test_bind_tex();
     if (gles1)
         test_gles1();
     else

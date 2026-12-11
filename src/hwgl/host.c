@@ -106,8 +106,11 @@ void *hwgl_host_proc(const char *name)
 E(eglGetDisplay); E(eglInitialize); E(eglBindAPI); E(eglGetConfigs);
 E(eglChooseConfig); E(eglGetConfigAttrib); E(eglCreateContext);
 E(eglDestroyContext); E(eglCreatePbufferSurface); E(eglDestroySurface);
-E(eglMakeCurrent); E(eglGetError);
+E(eglMakeCurrent); E(eglGetError); E(eglBindTexImage); E(eglReleaseTexImage);
 #undef E
+static EGLImageKHR (*p_eglCreateImageKHR)(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer,
+                                          const EGLint *);
+static EGLBoolean (*p_eglDestroyImageKHR)(EGLDisplay, EGLImageKHR);
 
 static void load_libs(void)
 {
@@ -128,7 +131,11 @@ static void load_libs(void)
     L(eglChooseConfig); L(eglGetConfigAttrib); L(eglCreateContext);
     L(eglDestroyContext); L(eglCreatePbufferSurface); L(eglDestroySurface);
     L(eglMakeCurrent); L(eglGetError); L(eglGetProcAddress);
+    L(eglBindTexImage); L(eglReleaseTexImage);
 #undef L
+    /* extensions: may be missing */
+    *(void **)&p_eglCreateImageKHR = (void *)p_eglGetProcAddress("eglCreateImageKHR");
+    *(void **)&p_eglDestroyImageKHR = (void *)p_eglGetProcAddress("eglDestroyImageKHR");
 }
 
 /* ----------------------------------------------------------------- wire */
@@ -368,6 +375,7 @@ static EGLint ncfgs;
 #define MAXOBJ 256
 static EGLContext ctxs[MAXOBJ];
 static int ctx_api[MAXOBJ];
+static EGLImageKHR images[MAXOBJ];
 
 #define MAXSLOTS 8
 
@@ -409,6 +417,14 @@ static uint32_t new_slot(int surf)
     return 0;
 }
 
+static uint32_t new_image(void)
+{
+    for (uint32_t i = 1; i < MAXOBJ; i++)
+        if (!images[i])
+            return i;
+    return 0;
+}
+
 static void reply_configs(EGLBoolean ok, EGLConfig *list, EGLint n, uint32_t max)
 {
     hwgl_reply_begin(NULL);
@@ -441,6 +457,10 @@ static void gl_procs(void)
         t[a].ps = hwgl_host_proc_api("glPixelStorei", a);
         t[a].gs = hwgl_host_proc_api("glGetString", a);
         t[a].bf = hwgl_host_proc_api(a ? "glBindFramebuffer" : "glBindFramebufferOES", a);
+        if (!t[a].rp || !t[a].gi || !t[a].ps || !t[a].gs) {
+            logf_("the system GL lacks glReadPixels, glGetIntegerv, glPixelStorei or glGetString");
+            exit(2);
+        }
     }
     p_glReadPixels = t[a].rp;
     p_glGetIntegerv = t[a].gi;
@@ -1137,6 +1157,74 @@ static int dispatch(uint32_t op, struct hwgl_rd *r)
             ok = 1;
         }
         reply_simple(ok, 0, 0);
+        return 0;
+    }
+    case HWGL_OP_E_SWITCH: {
+        /* another title thread's binding, made current before its GL
+         * calls; it was current once, so only a surface or context
+         * destroyed since can fail it, and then GL goes nowhere */
+        uint32_t d = hwgl_rd32(r), rd = hwgl_rd32(r), c = hwgl_rd32(r);
+        if (r->bad || d >= MAXOBJ || rd >= MAXOBJ || c >= MAXOBJ)
+            return hwgl_host_fail(r, "context switch");
+        if (!p_eglMakeCurrent(dpy, surfs[d].s, surfs[rd].s, ctxs[c])) {
+            logf_("context switch to %u failed: 0x%x", c, (unsigned)p_eglGetError());
+            p_eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            d = rd = c = 0;
+        }
+        cur_draw = d;
+        cur_read = rd;
+        cur_ctx = c;
+        cur_api = ctx_api[c];
+        return 0;
+    }
+    case HWGL_OP_E_CREATE_IMAGE: {
+        uint32_t c = hwgl_rd32(r), target = hwgl_rd32(r), name = hwgl_rd32(r);
+        const EGLint *a = rd_attribs(r);
+        if (r->bad || !a || c >= MAXOBJ)
+            return hwgl_host_fail(r, "eglCreateImageKHR");
+        uint32_t id = new_image();
+        EGLImageKHR img = EGL_NO_IMAGE_KHR;
+        if (id && p_eglCreateImageKHR)
+            img = p_eglCreateImageKHR(dpy, ctxs[c], target, (EGLClientBuffer)(uintptr_t)name, a);
+        if (img)
+            images[id] = img;
+        reply_simple(img ? id : 0,
+                     img ? 0 : p_eglCreateImageKHR ? (uint32_t)p_eglGetError() : EGL_BAD_PARAMETER, 1);
+        return 0;
+    }
+    case HWGL_OP_E_DESTROY_IMAGE: {
+        uint32_t id = hwgl_rd32(r);
+        EGLBoolean ok = id && id < MAXOBJ && images[id] && p_eglDestroyImageKHR &&
+                        p_eglDestroyImageKHR(dpy, images[id]);
+        if (ok)
+            images[id] = NULL;
+        reply_simple(ok, 0, 0);
+        return 0;
+    }
+    case HWGL_OP_G_EGL_IMAGE_TARGET: {
+        uint32_t kind = hwgl_rd32(r), target = hwgl_rd32(r), id = hwgl_rd32(r);
+        if (r->bad || kind > 1)
+            return hwgl_host_fail(r, "glEGLImageTarget");
+        void (*f)(GLenum, void *);
+        *(void **)&f = hwgl_host_proc_api(kind ? "glEGLImageTargetRenderbufferStorageOES"
+                                               : "glEGLImageTargetTexture2DOES", cur_api);
+        /* the guest refuses an image that is not one; should one come,
+         * the driver is not handed a null image */
+        if (f && id && id < MAXOBJ && images[id])
+            f(target, images[id]);
+        return 0;
+    }
+    case HWGL_OP_E_BIND_TEX_IMAGE: {
+        uint32_t id = hwgl_rd32(r), buffer = hwgl_rd32(r), bind = hwgl_rd32(r);
+        EGLSurface s = id && id < MAXOBJ && !surfs[id].window ? surfs[id].s : EGL_NO_SURFACE;
+        EGLBoolean ok = EGL_FALSE;
+        uint32_t err = EGL_BAD_SURFACE;
+        if (s) {
+            ok = bind ? p_eglBindTexImage(dpy, s, (EGLint)buffer)
+                      : p_eglReleaseTexImage(dpy, s, (EGLint)buffer);
+            err = ok ? 0 : (uint32_t)p_eglGetError();
+        }
+        reply_simple(ok, err, 1);
         return 0;
     }
     case HWGL_OP_E_MAKE_CURRENT: {

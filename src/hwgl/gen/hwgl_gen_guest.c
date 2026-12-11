@@ -1081,7 +1081,7 @@ HWGL_EXPORT void glGetBooleanv(GLenum pname, GLboolean *data)
     hwgl_unlock();
 }
 
-HWGL_EXPORT void glGetBufferParameteriv(GLenum target, GLenum pname, GLint *params)
+HWGL_HIDDEN void hwgl_enc_glGetBufferParameteriv(GLenum target, GLenum pname, GLint *params)
 {
     if (!hwgl_cs_glGetBufferParameteriv_params) { hwgl_unimpl("glGetBufferParameteriv(params)"); return; }
     size_t n_params = hwgl_cs_glGetBufferParameteriv_params(pname);

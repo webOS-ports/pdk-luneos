@@ -658,7 +658,7 @@ $(OUT)/hwgltest/libhwgl.so: $(HWGL_GUEST_SRC) $(HWGL_HDRS)
 
 $(OUT)/hwgltest/test_hwgl: tests/test_hwgl.c $(OUT)/hwgltest/libhwgl.so
 	$(HOSTCC) $(HWGL_TEST_FLAGS) -Wall -Wextra -I$(HWGL_DIR)/include -o $@ $< \
-	    -L$(OUT)/hwgltest -l:libhwgl.so -Wl,-rpath,'$$ORIGIN'
+	    -L$(OUT)/hwgltest -l:libhwgl.so -Wl,-rpath,'$$ORIGIN' -lpthread
 
 $(OUT)/hwgltest/pdk-hwgl: $(HWGL_HOST_SRC) $(HWGL_HDRS) $(HWGL_STUBS)
 	mkdir -p $(OUT)/hwgltest

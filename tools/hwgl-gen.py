@@ -52,6 +52,7 @@ WRAP = {
     'glDisableVertexAttribArray', 'glPixelStorei', 'glDrawArrays',
     'glFinish', 'glFlush', 'glGetError',
     'glGetVertexAttribiv', 'glGetVertexAttribfv', 'glBufferData', 'glBufferSubData',
+    'glGetBufferParameteriv',
 }
 # Sizes the registry leaves out.
 LEN_OVERRIDE = {('glGetFixedv', 'params'): 'COMPSIZE(pname)'}

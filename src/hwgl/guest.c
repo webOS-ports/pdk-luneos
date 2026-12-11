@@ -137,10 +137,36 @@ void hwgl_putf(float v)
     hwgl_put32(u);
 }
 
+/* The calling thread's current context and surfaces, as ids, and those the
+ * helper last made current (under mtx). A GL call from a thread whose
+ * context is not the helper's is preceded by a switch.
+ * Thread-local variables cost a call each time they are read from a shared
+ * library, which shows in a title's frame rate. So until a second thread
+ * makes a context current while another thread has one, the state is read
+ * from plain variables (one thread's is all there is), and from then on
+ * from the thread's own: threaded is set once and never cleared. */
+static __thread uint32_t t_draw, t_read, t_ctx;
+static uint32_t sent_draw, sent_read, sent_ctx;
+static int threaded;
+
+static int is_threaded(void) { return __atomic_load_n(&threaded, __ATOMIC_RELAXED); }
+
 void hwgl_begin(uint32_t op)
 {
     if (sock < 0)
         start_helper();
+    if (is_threaded() && hwgl_op_is_gl(op) &&
+        (t_ctx != sent_ctx || t_draw != sent_draw || t_read != sent_read)) {
+        const uint32_t sw[5] = { HWGL_OP_E_SWITCH, sizeof sw, t_draw, t_read, t_ctx };
+        ohdr = olen;
+        ensure(sizeof sw);
+        memcpy(obuf + olen, sw, sizeof sw);
+        olen += sizeof sw;
+        n_calls++;
+        sent_draw = t_draw;
+        sent_read = t_read;
+        sent_ctx = t_ctx;
+    }
     ohdr = olen;
     ensure(8);
     hwgl_put32(op);
@@ -258,6 +284,8 @@ void hwgl_get_out(void *p, size_t n)
         return;
     if (ipos + n <= ilen)
         memcpy(p, ibuf + ipos, n);
+    else
+        logf_("a reply %zu bytes short of an output", ipos + n - ilen);
     ipos += (n + 3) & ~(size_t)3;
 }
 
@@ -483,10 +511,12 @@ struct carray {
 #define MAX_ATTRIBS 16
 /* What GL keeps per context and the guest must know to send client arrays:
  * the arrays, the buffers bound, and the GLES version. The buffers' contents
- * (struct shadow) belong to the share group, named by its first context. */
+ * (struct shadow) belong to the share group. Each thread has its own current
+ * context (cs), as EGL has; the list and the shadows are under mtx. */
 struct cstate {
     uint32_t id, group;
     EGLint version;
+    int bound;               /* current in some thread */
     int doomed;              /* destroyed while current: freed when released */
     struct carray fixed[HWGL_A_WEIGHT + 1];
     struct carray tex[MAX_UNITS];
@@ -496,9 +526,12 @@ struct cstate {
     GLenum error;            /* raised here, not by the helper's GL */
 };
 static struct cstate no_context;     /* GL calls with none current go nowhere */
-static struct cstate *cs = &no_context;
+static struct cstate *cs_one = &no_context;        /* see threaded */
+static __thread struct cstate *cs_own = &no_context;
+#define cs (is_threaded() ? cs_own : cs_one)
 static struct cstate **contexts;
 static size_t ncontexts;
+static uint32_t ngroups;
 
 /* The first error stands until glGetError takes it, as in GL. */
 static void set_error(GLenum e)
@@ -526,7 +559,7 @@ static struct cstate *cstate_new(uint32_t id, uint32_t share, EGLint version)
     contexts = n;
     const struct cstate *sh = cstate_of(share);
     c->id = id;
-    c->group = sh ? sh->group : id;
+    c->group = sh ? sh->group : ++ngroups;
     c->version = version;
     contexts[ncontexts++] = c;
     return c;
@@ -549,7 +582,6 @@ void hwgl_enc_glBindBuffer(GLenum, GLuint);
 void hwgl_enc_glDeleteBuffers(GLsizei, const GLuint *);
 void hwgl_enc_glEnableVertexAttribArray(GLuint);
 void hwgl_enc_glDisableVertexAttribArray(GLuint);
-void hwgl_enc_glDrawArrays(GLenum, GLint, GLsizei);
 void hwgl_enc_glFinish(void);
 void hwgl_enc_glFlush(void);
 GLenum hwgl_enc_glGetError(void);
@@ -615,14 +647,17 @@ EXPORT void glBindBuffer(GLenum target, GLuint buffer)
     hwgl_enc_glBindBuffer(target, buffer);
 }
 
-/* Index buffers, mirrored: a draw from one with client arrays must know
- * which vertices to send, and the helper's copy cannot be read back
- * cheaply. Only what was uploaded through GL_ELEMENT_ARRAY_BUFFER. */
+/* Buffer objects, mirrored: a draw from an index buffer with client arrays
+ * must know which vertices to send, and glMapBufferOES hands the title
+ * memory that glUnmapBufferOES then uploads. Neither can read the helper's
+ * copy back cheaply. What was uploaded through GL_ARRAY_BUFFER and
+ * GL_ELEMENT_ARRAY_BUFFER, per share group; all under mtx. */
 struct shadow {
     uint32_t group;
     GLuint id;
     uint8_t *data;
     size_t size;
+    int mapped;
 };
 static struct shadow *shadows;
 static size_t nshadows, cap_shadows;
@@ -647,6 +682,7 @@ static struct shadow *shadow_of(GLuint id, int make)
     sh->id = id;
     sh->data = NULL;
     sh->size = 0;
+    sh->mapped = 0;
     return sh;
 }
 
@@ -657,6 +693,12 @@ static void shadow_drop(GLuint id)
         return;
     free(sh->data);
     *sh = shadows[--nshadows];
+}
+
+/* The buffer bound to target in this thread's context, or 0. */
+static GLuint bound_buffer(GLenum target)
+{
+    return target == 0x8892 ? cs->bound_array : target == 0x8893 ? cs->bound_element : 0;
 }
 
 /* The last context of a share group is gone: so are its buffers. */
@@ -682,38 +724,52 @@ static void context_gone(struct cstate *c)
 
 void hwgl_enc_glBufferData(GLenum, GLsizeiptr, const void *, GLenum);
 void hwgl_enc_glBufferSubData(GLenum, GLintptr, GLsizeiptr, const void *);
+void hwgl_enc_glGetBufferParameteriv(GLenum, GLenum, GLint *);
 
 EXPORT void glBufferData(GLenum target, GLsizeiptr size, const void *data, GLenum usage)
 {
-    if (target == 0x8893 && cs->bound_element && size >= 0) {
-        struct shadow *sh = shadow_of(cs->bound_element, 1);
+    GLuint id = bound_buffer(target);
+    hwgl_lock();
+    if (id && size >= 0) {
+        /* also ends a mapping, as in GL */
+        struct shadow *sh = shadow_of(id, 1);
         uint8_t *d = sh ? realloc(sh->data, (size_t)size ? (size_t)size : 1) : NULL;
         if (d) {
             sh->data = d;
             sh->size = (size_t)size;
+            sh->mapped = 0;
             if (data)
                 memcpy(d, data, (size_t)size);
             else
                 memset(d, 0, (size_t)size);
         } else if (sh) {
-            shadow_drop(cs->bound_element);
+            shadow_drop(id);
         }
     }
+    hwgl_unlock();
     hwgl_enc_glBufferData(target, size, data, usage);
 }
 
 EXPORT void glBufferSubData(GLenum target, GLintptr off, GLsizeiptr size, const void *data)
 {
-    if (target == 0x8893 && cs->bound_element && data && off >= 0 && size >= 0) {
-        struct shadow *sh = shadow_of(cs->bound_element, 0);
-        if (sh && (size_t)off <= sh->size && (size_t)size <= sh->size - (size_t)off)
-            memcpy(sh->data + off, data, (size_t)size);
+    GLuint id = bound_buffer(target);
+    hwgl_lock();
+    struct shadow *sh = id ? shadow_of(id, 0) : NULL;
+    int mapped = sh && sh->mapped;
+    if (sh && !mapped && data && off >= 0 && size >= 0 && (size_t)off <= sh->size &&
+        (size_t)size <= sh->size - (size_t)off)
+        memcpy(sh->data + off, data, (size_t)size);
+    hwgl_unlock();
+    if (mapped) {
+        set_error(0x0502);                   /* GL_INVALID_OPERATION */
+        return;
     }
     hwgl_enc_glBufferSubData(target, off, size, data);
 }
 
 EXPORT void glDeleteBuffers(GLsizei n, const GLuint *b)
 {
+    hwgl_lock();
     for (GLsizei i = 0; b && i < n; i++) {
         shadow_drop(b[i]);
         if (b[i] == cs->bound_array)
@@ -721,7 +777,78 @@ EXPORT void glDeleteBuffers(GLsizei n, const GLuint *b)
         if (b[i] == cs->bound_element)
             cs->bound_element = 0;
     }
+    hwgl_unlock();
     hwgl_enc_glDeleteBuffers(n, b);
+}
+
+/* GL_OES_mapbuffer, which allows writing only: the title writes into the
+ * mirror, and unmapping uploads all of it. */
+EXPORT void *glMapBufferOES(GLenum target, GLenum access)
+{
+    if ((target != 0x8892 && target != 0x8893) || access != 0x88B9) {  /* WRITE_ONLY */
+        set_error(0x0500);                  /* GL_INVALID_ENUM */
+        return NULL;
+    }
+    GLuint id = bound_buffer(target);
+    hwgl_lock();
+    struct shadow *sh = shadow_of(id, 0);
+    void *p = sh && !sh->mapped ? sh->data : NULL;
+    if (p)
+        sh->mapped = 1;
+    hwgl_unlock();
+    if (!p)
+        set_error(0x0502);                  /* none bound, or mapped already */
+    return p;
+}
+
+EXPORT GLboolean glUnmapBufferOES(GLenum target)
+{
+    GLuint id = bound_buffer(target);
+    hwgl_lock();
+    struct shadow *sh = id ? shadow_of(id, 0) : NULL;
+    int ok = sh && sh->mapped;
+    const void *data = ok ? sh->data : NULL;
+    size_t size = ok ? sh->size : 0;
+    if (ok)
+        sh->mapped = 0;
+    hwgl_unlock();
+    if (!ok) {
+        set_error(target != 0x8892 && target != 0x8893 ? 0x0500 : 0x0502);
+        return 0;
+    }
+    /* the mirror stays as the title left it */
+    hwgl_enc_glBufferSubData(target, 0, (GLsizeiptr)size, data);
+    return 1;
+}
+
+EXPORT void glGetBufferPointervOES(GLenum target, GLenum pname, void **v)
+{
+    GLuint id = bound_buffer(target);
+    if (!v)
+        return;
+    *v = NULL;
+    if (pname != 0x88BD) {                  /* GL_BUFFER_MAP_POINTER_OES */
+        set_error(0x0500);
+        return;
+    }
+    hwgl_lock();
+    const struct shadow *sh = id ? shadow_of(id, 0) : NULL;
+    if (sh && sh->mapped)
+        *v = sh->data;
+    hwgl_unlock();
+}
+
+EXPORT void glGetBufferParameteriv(GLenum target, GLenum pname, GLint *v)
+{
+    if (v && (pname == 0x88BC || pname == 0x88BB)) {   /* MAPPED, ACCESS */
+        GLuint id = bound_buffer(target);
+        hwgl_lock();
+        const struct shadow *sh = id ? shadow_of(id, 0) : NULL;
+        *v = pname == 0x88BB ? 0x88B9 : sh && sh->mapped;
+        hwgl_unlock();
+        return;
+    }
+    hwgl_enc_glGetBufferParameteriv(target, pname, v);
 }
 
 static void set_ptr(struct carray *a, GLint size, GLenum type, GLsizei stride,
@@ -879,10 +1006,16 @@ EXPORT void glDrawArrays(GLenum mode, GLint first, GLsizei count)
     }
     if (count == 0)
         return;
+    /* the arrays and the draw adjacent: the helper keeps one copy of each
+     * array, which another thread's draw would replace in between */
     hwgl_lock();
     send_arrays(first, first + count - 1);
+    hwgl_begin(HWGL_OP_glDrawArrays);
+    hwgl_put32(mode);
+    hwgl_put32((uint32_t)first);
+    hwgl_put32((uint32_t)count);
+    hwgl_end();
     hwgl_unlock();
-    hwgl_enc_glDrawArrays(mode, first, count);
 }
 
 static void draw_elements_buffer(GLenum mode, GLsizei count, GLenum type, const void *offset)
@@ -1018,11 +1151,6 @@ EXPORT GLenum glGetError(void)
     return e ? e : hwgl_enc_glGetError();
 }
 
-EXPORT void *glMapBufferOES(GLenum t, GLenum a) { (void)t; (void)a; hwgl_unimpl("glMapBufferOES"); return NULL; }
-EXPORT GLboolean glUnmapBufferOES(GLenum t) { (void)t; hwgl_unimpl("glUnmapBufferOES"); return 0; }
-EXPORT void glGetBufferPointervOES(GLenum t, GLenum p, void **v) { (void)t; (void)p; if (v) *v = NULL; hwgl_unimpl("glGetBufferPointervOES"); }
-EXPORT void glEGLImageTargetTexture2DOES(GLenum t, void *i) { (void)t; (void)i; hwgl_unimpl("glEGLImageTargetTexture2DOES"); }
-EXPORT void glEGLImageTargetRenderbufferStorageOES(GLenum t, void *i) { (void)t; (void)i; hwgl_unimpl("glEGLImageTargetRenderbufferStorageOES"); }
 
 /* -------------------------------------------------------------- Wayland */
 
@@ -1251,10 +1379,10 @@ static int shm_buffers(struct surface *s)
 
 /* ------------------------------------------------------------------ EGL */
 
-static EGLint egl_error = EGL_SUCCESS;
+static __thread EGLint egl_error = EGL_SUCCESS;
 static int egl_ready;
-static EGLContext cur_ctx = EGL_NO_CONTEXT;
-static EGLSurface cur_draw = EGL_NO_SURFACE, cur_read = EGL_NO_SURFACE;
+static __thread EGLContext cur_ctx = EGL_NO_CONTEXT;
+static __thread EGLSurface cur_draw = EGL_NO_SURFACE, cur_read = EGL_NO_SURFACE;
 #define DPY ((EGLDisplay)(uintptr_t)1)
 
 static EGLBoolean fail(EGLint e)
@@ -1328,7 +1456,12 @@ EXPORT EGLBoolean eglInitialize(EGLDisplay d, EGLint *major, EGLint *minor)
 }
 
 EXPORT EGLBoolean eglTerminate(EGLDisplay d) { return d == DPY ? EGL_TRUE : fail(EGL_BAD_DISPLAY); }
-EXPORT EGLBoolean eglReleaseThread(void) { return EGL_TRUE; }
+EXPORT EGLBoolean eglReleaseThread(void)
+{
+    if (cur_ctx || cur_draw || cur_read)
+        return eglMakeCurrent(DPY, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    return EGL_TRUE;
+}
 EXPORT EGLBoolean eglBindAPI(EGLenum api) { return api == EGL_OPENGL_ES_API ? EGL_TRUE : fail(EGL_BAD_PARAMETER); }
 EXPORT EGLenum eglQueryAPI(void) { return EGL_OPENGL_ES_API; }
 
@@ -1343,7 +1476,10 @@ EXPORT const char *eglQueryString(EGLDisplay d, EGLint name)
     case EGL_VENDOR: return "pdk-luneos hwgl";
     case EGL_VERSION: return "1.4 hwgl";
     case EGL_CLIENT_APIS: return "OpenGL_ES";
-    case EGL_EXTENSIONS: return "EGL_KHR_create_context EGL_KHR_surfaceless_context";
+    case EGL_EXTENSIONS:
+        return "EGL_KHR_create_context EGL_KHR_surfaceless_context EGL_KHR_image_base "
+               "EGL_KHR_gl_texture_2D_image EGL_KHR_gl_texture_cubemap_image "
+               "EGL_KHR_gl_renderbuffer_image";
     }
     egl_error = EGL_BAD_PARAMETER;
     return NULL;
@@ -1486,21 +1622,38 @@ EXPORT EGLContext eglCreateContext(EGLDisplay d, EGLConfig c, EGLContext share, 
     return (EGLContext)(uintptr_t)id;
 }
 
+/* Under mtx: the helper destroys the context, and its state goes. */
+static uint32_t destroy_context(uint32_t id)
+{
+    hwgl_begin(HWGL_OP_E_DESTROY_CONTEXT);
+    hwgl_put32(id);
+    hwgl_end();
+    hwgl_call();
+    uint32_t ok = hwgl_get32();
+    struct cstate *st = cstate_of(id);
+    if (ok && st)
+        context_gone(st);
+    return ok;
+}
+
 EXPORT EGLBoolean eglDestroyContext(EGLDisplay d, EGLContext c)
 {
     if (!dpy_ok(d))
         return EGL_FALSE;
+    uint32_t id = (uint32_t)(uintptr_t)c;
     hwgl_lock();
-    hwgl_begin(HWGL_OP_E_DESTROY_CONTEXT);
-    hwgl_put32((uint32_t)(uintptr_t)c);
-    hwgl_end();
-    hwgl_call();
-    uint32_t ok = hwgl_get32();
-    struct cstate *st = ok ? cstate_of((uint32_t)(uintptr_t)c) : NULL;
-    if (st && st == cs)
-        st->doomed = 1;          /* EGL frees a current context when released */
-    else if (st)
-        context_gone(st);
+    struct cstate *st = cstate_of(id);
+    uint32_t ok;
+    if (st && st->doomed) {
+        ok = 0;
+    } else if (st && st->bound) {
+        /* EGL frees a current context when it is released; until then the
+         * helper keeps it, to make it current again after each frame */
+        st->doomed = 1;
+        ok = 1;
+    } else {
+        ok = destroy_context(id);
+    }
     hwgl_unlock();
     return ok ? EGL_TRUE : fail(EGL_BAD_CONTEXT);
 }
@@ -1682,20 +1835,49 @@ EXPORT EGLBoolean eglMakeCurrent(EGLDisplay d, EGLSurface draw, EGLSurface read,
     if (d != DPY)
         return fail(EGL_BAD_DISPLAY);
     struct surface *sd = draw, *sr = read;
+    uint32_t did = sd ? sd->id : 0, rid = sr ? sr->id : 0, cid = (uint32_t)(uintptr_t)c;
     hwgl_lock();
+    struct cstate *now = cstate_of(cid);
+    /* the calling thread's own: cs is another thread's until threaded */
+    if (now && now->bound && now != cs_own) {
+        hwgl_unlock();
+        return fail(EGL_BAD_ACCESS);         /* current in another thread */
+    }
+    if (now && now->doomed && now != cs_own) {
+        hwgl_unlock();
+        return fail(EGL_BAD_CONTEXT);        /* destroyed, waiting for release */
+    }
     hwgl_begin(HWGL_OP_E_MAKE_CURRENT);
-    hwgl_put32(sd ? sd->id : 0);
-    hwgl_put32(sr ? sr->id : 0);
-    hwgl_put32((uint32_t)(uintptr_t)c);
+    hwgl_put32(did);
+    hwgl_put32(rid);
+    hwgl_put32(cid);
     hwgl_end();
     hwgl_call();
     uint32_t ok = hwgl_get32();
     EGLint err = (EGLint)hwgl_get32();
     if (ok) {
-        struct cstate *was = cs, *now = cstate_of((uint32_t)(uintptr_t)c);
-        cs = now ? now : &no_context;
-        if (was != cs && was->doomed)
-            context_gone(was);
+        struct cstate *was = cs_own;
+        was->bound = 0;
+        if (now && !is_threaded())
+            for (size_t i = 0; i < ncontexts; i++)
+                if (contexts[i]->bound) {           /* another thread's */
+                    __atomic_store_n(&threaded, 1, __ATOMIC_RELAXED);
+                    if (debug())
+                        logf_("context %u current in a second thread: per-thread state from now on", cid);
+                    break;
+                }
+        /* each thread's own is always kept, for when threaded is set; the
+         * plain one only while it is not, as then only this thread has one */
+        cs_own = now ? now : &no_context;
+        if (!is_threaded())
+            cs_one = cs_own;
+        if (now)
+            now->bound = 1;
+        t_draw = sent_draw = did;
+        t_read = sent_read = rid;
+        t_ctx = sent_ctx = now ? cid : 0;
+        if (was != cs_own && was->doomed)
+            destroy_context(was->id);
     }
     hwgl_unlock();
     if (!ok)
@@ -1862,22 +2044,144 @@ EXPORT EGLBoolean eglSwapBuffersWithDamageEXT(EGLDisplay d, EGLSurface s, const 
     return eglSwapBuffers(d, s);
 }
 
+/* No native pixmaps exist for a title here (webOS had none either): these
+ * give EGL's answer for one that is not valid. */
 EXPORT EGLBoolean eglCopyBuffers(EGLDisplay d, EGLSurface s, EGLNativePixmapType p)
 {
-    (void)d; (void)s; (void)p;
-    hwgl_unimpl("eglCopyBuffers");
-    return fail(EGL_BAD_NATIVE_PIXMAP);
+    (void)s; (void)p;
+    return dpy_ok(d) ? fail(EGL_BAD_NATIVE_PIXMAP) : EGL_FALSE;
 }
 
-EXPORT EGLBoolean eglBindTexImage(EGLDisplay d, EGLSurface s, EGLint b) { (void)d; (void)s; (void)b; hwgl_unimpl("eglBindTexImage"); return fail(EGL_BAD_SURFACE); }
-EXPORT EGLBoolean eglReleaseTexImage(EGLDisplay d, EGLSurface s, EGLint b) { (void)d; (void)s; (void)b; return fail(EGL_BAD_SURFACE); }
 EXPORT EGLSurface eglCreatePixmapSurface(EGLDisplay d, EGLConfig c, EGLNativePixmapType p, const EGLint *a)
 {
-    (void)d; (void)c; (void)p; (void)a;
-    hwgl_unimpl("eglCreatePixmapSurface");
-    egl_error = EGL_BAD_NATIVE_PIXMAP;
+    (void)c; (void)p; (void)a;
+    if (dpy_ok(d))
+        egl_error = EGL_BAD_NATIVE_PIXMAP;
     return EGL_NO_SURFACE;
 }
+
+/* A pbuffer as a texture: the helper's pbuffer is the title's. */
+static EGLBoolean tex_image(EGLDisplay d, EGLSurface s, EGLint buffer, uint32_t bind)
+{
+    if (!dpy_ok(d))
+        return EGL_FALSE;
+    struct surface *sf = s;
+    if (!sf || sf->window)
+        return fail(EGL_BAD_SURFACE);
+    hwgl_lock();
+    hwgl_begin(HWGL_OP_E_BIND_TEX_IMAGE);
+    hwgl_put32(sf->id);
+    hwgl_put32((uint32_t)buffer);
+    hwgl_put32(bind);
+    hwgl_end();
+    hwgl_call();
+    uint32_t ok = hwgl_get32();
+    EGLint err = (EGLint)hwgl_get32();
+    hwgl_unlock();
+    return ok ? EGL_TRUE : fail(err ? err : EGL_BAD_MATCH);
+}
+
+EXPORT EGLBoolean eglBindTexImage(EGLDisplay d, EGLSurface s, EGLint b) { return tex_image(d, s, b, 1); }
+EXPORT EGLBoolean eglReleaseTexImage(EGLDisplay d, EGLSurface s, EGLint b) { return tex_image(d, s, b, 0); }
+
+/* EGLImages of GL textures and renderbuffers, made by the helper. Images of
+ * native buffers cannot be: a title has none the helper could reach. The
+ * live ones are known here (under mtx), so that GL can refuse one that is
+ * not, as it must, without handing the driver a null image. */
+static uint32_t *images;
+static size_t nimages;
+
+static int image_live(uint32_t id)
+{
+    for (size_t i = 0; id && i < nimages; i++)
+        if (images[i] == id)
+            return 1;
+    return 0;
+}
+
+EXPORT EGLImageKHR eglCreateImageKHR(EGLDisplay d, EGLContext c, EGLenum target,
+                                     EGLClientBuffer buffer, const EGLint *attr)
+{
+    if (!dpy_ok(d))
+        return EGL_NO_IMAGE_KHR;
+    if (target != EGL_GL_TEXTURE_2D_KHR && target != EGL_GL_RENDERBUFFER_KHR &&
+        (target < EGL_GL_TEXTURE_CUBE_MAP_POSITIVE_X_KHR ||
+         target > EGL_GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_KHR)) {
+        egl_error = EGL_BAD_PARAMETER;
+        return EGL_NO_IMAGE_KHR;
+    }
+    size_t n = attrib_len(attr);
+    EGLint none = EGL_NONE;
+    hwgl_lock();
+    hwgl_begin(HWGL_OP_E_CREATE_IMAGE);
+    hwgl_put32((uint32_t)(uintptr_t)c);
+    hwgl_put32(target);
+    hwgl_put32((uint32_t)(uintptr_t)buffer);       /* a GL name */
+    hwgl_put_blob(n ? (const void *)attr : &none, (n ? n : 1) * sizeof(EGLint));
+    hwgl_end();
+    hwgl_call();
+    uint32_t id = hwgl_get32();
+    EGLint err = (EGLint)hwgl_get32();
+    uint32_t *list = id ? realloc(images, (nimages + 1) * sizeof *list) : NULL;
+    if (list) {
+        images = list;
+        images[nimages++] = id;
+    } else if (id) {
+        /* cannot be known here: the helper's goes again */
+        hwgl_begin(HWGL_OP_E_DESTROY_IMAGE);
+        hwgl_put32(id);
+        hwgl_end();
+        hwgl_call();
+        (void)hwgl_get32();
+        id = 0;
+        err = EGL_BAD_ALLOC;
+    }
+    hwgl_unlock();
+    if (!id) {
+        egl_error = err ? err : EGL_BAD_PARAMETER;
+        return EGL_NO_IMAGE_KHR;
+    }
+    return (EGLImageKHR)(uintptr_t)id;
+}
+
+EXPORT EGLBoolean eglDestroyImageKHR(EGLDisplay d, EGLImageKHR image)
+{
+    if (!dpy_ok(d))
+        return EGL_FALSE;
+    uint32_t id = (uint32_t)(uintptr_t)image, ok = 0;
+    hwgl_lock();
+    for (size_t i = 0; id && i < nimages; i++)
+        if (images[i] == id) {
+            images[i] = images[--nimages];
+            hwgl_begin(HWGL_OP_E_DESTROY_IMAGE);
+            hwgl_put32(id);
+            hwgl_end();
+            hwgl_call();
+            ok = hwgl_get32();
+            break;
+        }
+    hwgl_unlock();
+    return ok ? EGL_TRUE : fail(EGL_BAD_PARAMETER);
+}
+
+static void image_target(uint32_t kind, GLenum target, const void *image)
+{
+    hwgl_lock();
+    if (!image_live((uint32_t)(uintptr_t)image)) {
+        hwgl_unlock();
+        set_error(0x0501);                  /* GL_INVALID_VALUE */
+        return;
+    }
+    hwgl_begin(HWGL_OP_G_EGL_IMAGE_TARGET);
+    hwgl_put32(kind);
+    hwgl_put32(target);
+    hwgl_put32((uint32_t)(uintptr_t)image);
+    hwgl_end();
+    hwgl_unlock();
+}
+
+EXPORT void glEGLImageTargetTexture2DOES(GLenum t, void *i) { image_target(0, t, i); }
+EXPORT void glEGLImageTargetRenderbufferStorageOES(GLenum t, void *i) { image_target(1, t, i); }
 
 typedef void (*proc_t)(void);
 
