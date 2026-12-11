@@ -16,7 +16,35 @@
 **636 native titles**, 14 GB of IPKs. `"pdk"` is SDK and homebrew apps, `"game"`
 is retail EA/Gameloft/Glu. Both are native and take the same path.
 
-## Results
+## On devices
+
+Since December 2026 the testing has been on LuneOS phones, with titles
+installed through `appinstalld`, started by SAM through `pdk-run`, and run
+natively.
+
+**BraX3, 6 December 2026.** The museum list (Curator's Choice
+and Revisionist History): 148 apps, web and native. Each was launched, and a
+screenshot taken 35 s later was judged by eye:
+
+| | all apps | native PDK titles |
+|---|---|---|
+| reach a usable screen | **136** | **55** |
+| visible problem | 6 | 0 |
+| broken | 4 | 2 |
+| not installable | 2 | 0 |
+| total | 148 | 57 |
+
+The two native failures: VLC's binary names an ELF interpreter that is
+missing, and the Basilisk II copy was installed before `appinstalld` set
+executable bits.
+
+**Q25, 11 December 2026.** The legacy-compat suite: 135 of 139 titles start.
+
+"Usable screen" means a menu, a level or the app's main view. It is still not
+a play-through. Many titles were also played for a while, and the problems
+found that way are what most of the December fixes address.
+
+## Results under qemu-arm (August 2026)
 
 583 testable native titles, run headless on an x86 host under `qemu-arm`:
 
@@ -157,6 +185,10 @@ They do not. `deer4` crashes at `deer4+0x8d8d4` — a NULL dereference,
 joystick, with no useful output. Ruled out: the audio driver (all four variants
 segfault), and missing joystick entry points (all three it uses are overridden).
 
+> Since then FIFA 10 has been fixed on devices: llvmpipe overran the
+> 64 KB stack its own task system gives a thread, and `libtitlefix.so` adds
+> 4 MB (`9b2ad12`). The rest of this section is as found in August.
+
 **FIFA and NFS** both fault immediately after a *successful* `SetVideoMode` — FIFA
 with `SIGFPE`, NFS with `SIGSEGV`. Ruled out by experiment: resolution (identical
 at 320×480, 480×320 and 1024×768), missing data files (the `/vfs` jail fixes those
@@ -198,6 +230,8 @@ The fix is `drop_resize()` in the SDL shim, with `PDK_ALLOW_RESIZE=1` for NME,
 which needs its resize events. Make a Scene went from dozens of mode-sets to one.
 
 ## Test methodology
+
+For the August corpus run:
 
 * Titles run headless on an x86 host under `qemu-arm`, against a real Wayland
   compositor — far faster to iterate than the emulator VM.
