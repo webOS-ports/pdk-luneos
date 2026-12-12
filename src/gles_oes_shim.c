@@ -658,13 +658,23 @@ static void off_release(void)
 // on its first bind, or has the name in use.
 #define FRAME_TEXTURE 0xFFFFFFFEu
 
+// Mesa 22, like Mali, hands out one past the highest name in use; Mesa keeps
+// ~0 for itself and goes on from 1, Mali gives ~0 out. After the frame's
+// name a title on Mali was given ~0 (0xffffffff), which apkenv takes for "no
+// framebuffer": Temple Run 2 drew nothing under hwgl. Where the GL gives ~0
+// next, the frame takes that name too, and the title's names start at 1.
 static GLuint frame_texture(void)
 {
     GLuint t = FRAME_TEXTURE;
     if (!gl.is_tex(t)) {
         gl.bind_tex(GL_TEXTURE_2D, t);
-        if (gl.is_tex(t))
+        if (gl.is_tex(t)) {
+            GLuint after = 0;
+            gl.gen_tex(1, &after);
+            if (after != 0xFFFFFFFFu && after)
+                gl.del_tex(1, &after);
             return t;
+        }
     }
     gl.gen_tex(1, &t);
     return t;
@@ -684,11 +694,17 @@ int pdk_gl_begin(int w, int h)
     void *ctx = eglGetCurrentContext();
     if (!ctx)
         return 0;
-    if (off_active && ctx == off_ctx && w == off_w && h == off_h) {
+    // The same context, unless it was destroyed and a new one took its
+    // handle (a driver can give a freed context's address to the next one):
+    // then the frame's texture is not there and the frame is made anew.
+    if (off_active && ctx == off_ctx && w == off_w && h == off_h && gl.is_tex(off_tex)) {
         gl.bind_fb(GL_FRAMEBUFFER_OES, off_fb);
         gl.viewport(0, 0, w, h);
         return 1;
     }
+    // Its objects went with the old context: no names to delete in this one.
+    if (off_active && ctx == off_ctx && gl.is_tex && !gl.is_tex(off_tex))
+        off_ctx = NULL;
     off_release();
     if (!has_extension("GL_OES_framebuffer_object") || !has_extension("GL_OES_draw_texture")) {
         fprintf(stderr, "[gles-shim] offscreen frame: no OES_framebuffer_object or OES_draw_texture\n");

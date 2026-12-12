@@ -130,6 +130,59 @@ class Launch(unittest.TestCase):
         self.check(['{"event":"launch"}', "-v"], ['[{"event":"launch"}]', "[-v]"])
 
 
+class ScriptMain(Launch):
+    """A title whose main is a start.sh that execs its binary (Worms)."""
+
+    def write(self, name, data, mode=0o644):
+        path = os.path.join(self.app, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        os.chmod(path, mode)
+
+    def run_main(self, script, binary=b"\x7fELF\x01\x01\x01"):
+        self.write("start.sh", script, 0o755)
+        if binary is not None:
+            self.write("Worms", binary)
+        out = {}
+        for sh in SHELLS:
+            env = dict(os.environ, PDK_PREFIX=self.tmp)
+            r = subprocess.run(sh + [PDK_RUN, self.app, "start.sh"], env=env,
+                               capture_output=True, text=True, timeout=30, check=True)
+            out[sh[0]] = r.stdout.splitlines()[-2]
+        return set(out.values())
+
+    def path(self, name):
+        return {"[" + os.path.join(self.app, name) + "]"}
+
+    def test_marmalade_start_sh_runs_its_binary(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\n\ncd `dirname $0`\nexec "./Worms"\n'),
+                         self.path("Worms"))
+
+    def test_unquoted_with_script_arguments(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\ncd "$(dirname "$0")"\nexec ./Worms "$@"\n'),
+                         self.path("Worms"))
+
+    def test_target_not_elf_keeps_the_script(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\nexec "./Worms"\n', b"#!/bin/sh\n"),
+                         self.path("start.sh"))
+
+    def test_missing_target_keeps_the_script(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\nexec "./Worms"\n', None),
+                         self.path("start.sh"))
+
+    def test_other_exec_arguments_keep_the_script(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\nexec "./Worms" -x\n'),
+                         self.path("start.sh"))
+
+    def test_path_outside_the_app_keeps_the_script(self):
+        self.assertEqual(self.run_main(b'#!/bin/sh\nexec "./../Worms"\n'),
+                         self.path("start.sh"))
+
+    def test_elf_main_untouched(self):
+        self.write("game", b"\x7fELF\x01\x01\x01")
+        self.assertEqual({self.launch(sh)[-2] for sh in SHELLS}, self.path("game"))
+
+
 class PreTitle(Launch):
     """A title on the list of Pre titles without a metadata.json."""
 
@@ -610,6 +663,79 @@ class AndroidFolderTitle(NotApkenvTitle):
     APP = "com.example.androidfolder"
     BIN = "game2"
     ANDROID = True
+
+
+class NativeLaunch(unittest.TestCase):
+    """A launch on the native path (uname says aarch64), through a loader that
+    prints its arguments and what libselfexe is told."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="pdkrun-", dir=os.path.join(HERE, ".."))
+        self.app = os.path.join(self.tmp, "app")
+        self.lib = os.path.join(self.tmp, "sysroot", "usr", "lib")
+        os.makedirs(self.lib)
+        os.makedirs(os.path.join(self.tmp, "sysroot", "lib"))
+        os.makedirs(self.app)
+        open(os.path.join(self.app, "game"), "w").close()      # no executable bit
+        self.loader = os.path.join(self.tmp, "sysroot", "lib", "ld-linux.so.3")
+        with open(self.loader, "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = --version ] && exit 0\n'
+                    'for a in "$@"; do printf "[%s]\\n" "$a"; done\n'
+                    'printf "LD_PRELOAD=%s\\nPDK_SELF_EXE=%s\\nPDK_SELF_LOADER=%s\\n" '
+                    '"$LD_PRELOAD" "$PDK_SELF_EXE" "$PDK_SELF_LOADER"\n')
+        os.chmod(self.loader, 0o755)
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        with open(os.path.join(self.bin, "uname"), "w") as f:
+            f.write("#!/bin/sh\necho aarch64\n")
+        os.chmod(os.path.join(self.bin, "uname"), 0o755)
+        self.selfexe = os.path.join(self.lib, "libselfexe.so")
+        open(self.selfexe, "w").close()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def shown(self, shell, extra=None):
+        env = dict(os.environ, PDK_PREFIX=self.tmp, PATH=self.bin + ":" + os.environ["PATH"])
+        for v in ("PDK_QEMU", "PDK_SELFEXE", "PDK_PRELOAD", "LD_PRELOAD", "PDK_SELF_EXE", "PDK_SELF_LOADER"):
+            env.pop(v, None)
+        env.update(extra or {})
+        r = subprocess.run(shell + [PDK_RUN, self.app, "game"], env=env,
+                           capture_output=True, text=True, timeout=30, check=True)
+        lines = r.stdout.splitlines()
+        self.assertIn("[" + os.path.join(self.app, "game") + "]", lines)
+        return dict(l.split("=", 1) for l in lines if "=" in l and not l.startswith("["))
+
+    # BusyBox sh runs its own uname applet, not the one on PATH.
+    NATIVE_SHELLS = [sh for sh in SHELLS if sh[0] != "busybox"]
+
+    def each(self, want, extra=None):
+        self.assertTrue(self.NATIVE_SHELLS)
+        for sh in self.NATIVE_SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.shown(sh, extra), want)
+
+    def test_through_the_loader_the_title_is_named(self):
+        self.each({"LD_PRELOAD": self.selfexe,
+                   "PDK_SELF_EXE": os.path.join(self.app, "game"),
+                   "PDK_SELF_LOADER": self.loader})
+
+    def test_ahead_of_the_other_preloads(self):
+        titlefix = os.path.join(self.lib, "libtitlefix.so")
+        open(titlefix, "w").close()
+        with open(os.path.join(self.app, "pdk.env"), "w") as f:
+            f.write("PDK_PRELOAD=/x/own.so\n")
+        self.each({"LD_PRELOAD": self.selfexe + ":" + titlefix + ":/x/own.so",
+                   "PDK_SELF_EXE": os.path.join(self.app, "game"),
+                   "PDK_SELF_LOADER": self.loader})
+
+    def test_not_without_the_library(self):
+        os.remove(self.selfexe)
+        self.each({"LD_PRELOAD": "", "PDK_SELF_EXE": "", "PDK_SELF_LOADER": ""})
+
+    def test_not_when_turned_off(self):
+        self.each({"LD_PRELOAD": "", "PDK_SELF_EXE": "", "PDK_SELF_LOADER": ""},
+                  extra={"PDK_SELFEXE": "0"})
 
 
 if __name__ == "__main__":

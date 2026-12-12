@@ -4,26 +4,30 @@ The `yocto/` directory in this repository is a complete BitBake layer
 (`meta-pdk`). Adding it to a LuneOS build produces `/opt/pdk` in the image —
 sysroot, shims and launcher — instead of hand-copying files to a device.
 
-> **Status: builds.** Originally verified on a LuneOS scarthgap tree; LuneOS
-> has since moved to **wrynose**, which is now the target. Figures below were
-> measured on scarthgap unless noted. Verified against a real tree,
-> `MACHINE=tissot-halium`:
+> **Status.** LuneOS images do not use this layer's sysroot today. They ship
+> `pdk-installer` (in `packagegroup-luneos-extended`), which downloads the
+> Debian armel packages, the Palm overlay and this project's `make dist` tarball
+> on the device when its owner opts in; see [installer.md](installer.md).
+> `pdk-tools` (the launcher and the `/lib/ld-linux.so.3` link) is built either way.
 >
-> * `bitbake -n luneos-image` — exit 0, no errors, 14612 tasks planned
-> * `bitbake mc:pdk-armel:pdk-sysroot-image` — builds, 42 MB `tar.xz`
-> * `bitbake packagegroup-luneos-pdk` — builds; `/opt/pdk/sysroot` is 141 MB
+> This layer, built through the `pdk-armel` multiconfig, makes the same
+> sysroot from source instead. It was verified to build on scarthgap
+> (`MACHINE=tissot-halium`):
+>
+> * `bitbake mc:pdk-armel:pdk-sysroot-image` builds a 42 MB `tar.xz`
+> * `bitbake packagegroup-luneos-pdk` builds; `/opt/pdk/sysroot` is 141 MB
 >   unpacked, a 58 MB ipk, plus `/opt/pdk/pdk-run`
 > * every shim in the image reports `0x5000200, Version5 EABI, soft-float ABI`
 > * `libSDL-1.2.so.0` carries `SONAME libSDL-1.2.so.0` and
->   `NEEDED libSDL12compat.so.0` — the soname swap works as designed
+>   `NEEDED libSDL12compat.so.0`, so the soname swap works as designed
 > * `swrast_dri.so` (llvmpipe), `msm_dri.so` and `kgsl_dri.so` (freedreno) are
 >   all present
 >
-> What has **not** been done: run a game against a Yocto-built sysroot. The
-> artefacts are correct by inspection; nobody has launched anything with them.
-> Expect the `xdg_wm_base` problem below to bite on a device. The prebuilt path
-> (mode 2) remains the configuration the 81 % compatibility figure was measured
-> against.
+> LuneOS has since moved to **wrynose**; figures above are from scarthgap.
+> Titles have run on a Yocto-built sysroot on sargo (Pixel 3a, Adreno 615),
+> natively and with freedreno: Pool 3D, Aftermath XHD and Asphalt 5
+> (pdk-luneos `02436a7`). The device results in the README were measured on
+> installer-assembled sysroots.
 
 ## The problem this has to solve
 
@@ -161,18 +165,12 @@ Use mode 2 to reproduce known-good behaviour; use mode 1 for something shippable
 
 ## Known gaps
 
-Stating these plainly, because two of them will bite on the first build:
-
-**1. luna-surfacemanager needs the `xdg_wm_base` patch.** oe-core ships
-SDL2 2.30.1 or newer, which has no `wl_shell` backend, and the stock compositor advertises
-only `wl_shell` and `wl_webos_shell`. Without the patch a game builds and runs
-but never gets a window.
-
-meta-luneos carries
-`recipes-webos-ose/luna-surfacemanager/luna-surfacemanager/0016-Advertise-xdg_wm_base-so-modern-toolkits-can-map-wind.patch`,
-which adds a `QWaylandXdgShell` next to the existing `QWaylandWlShell`. If you
-are building against an unpatched luna-surfacemanager, carry that patch or pin
-SDL2 to 2.0.14 in the multiconfig.
+**1. The compositor must offer `xdg_wm_base`.** oe-core's SDL2 (2.30 and
+newer) has no `wl_shell` backend. webOS-ports' luna-surfacemanager offers
+`xdg_wm_base` (`23c5af8` and later), so LuneOS is fine. An older or upstream
+webOS OSE compositor offers only `wl_shell` and `wl_webos_shell`; a game then
+builds and runs but never gets a window. See
+[architecture.md](architecture.md#the-wayland-shell-was-a-pin-now-fixed).
 
 **2. Fonts — mostly a non-issue.** LuneOS already ships the complete Prelude
 family through `luna-init-fonts`, all 34 faces the legacy image had, so
@@ -195,9 +193,11 @@ on any cross-built OE target, emulated or not.
 is about **6x** faster than softpipe (measured: 172 vs 26 buffers, 351 vs 61
 frame callbacks over 45s). Worth sending upstream.
 
-**4. `freedreno` on real hardware is untested.** `conf/multiconfig/pdk-armel.conf`
-selects `swrast,freedreno`, on the expectation that a2xx covers the TouchPad's
-Adreno 220. Nobody has run it. On the emulator llvmpipe is used and works.
+**4. GPU drivers.** `conf/multiconfig/pdk-armel.conf` selects
+`swrast,freedreno`. freedreno has run on sargo's Adreno 615 (a6xx). The
+TouchPad's Adreno 220 (a2xx) has not been tried. Mali devices need Panfrost,
+which this multiconfig does not build; `tools/mk-mesa26.sh` cross-builds it into
+a sysroot's `usr/lib/mesa26`. On the emulator llvmpipe is used and works.
 
 **5. `SRCREV` is pinned to a commit, not a tag.** `pdk-luneos_git.bb` and
 `pdk-tools_1.0.bb` name an explicit revision, which is right, but it has to be

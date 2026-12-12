@@ -155,10 +155,26 @@ LIBGL_ALWAYS_SOFTWARE=1
 
 ## On real hardware
 
-None of the above applies. There is no emulation — an ARMv7 CPU runs soft-float
-code natively — and there is a real GPU path: armel Mesa does ship `msm_dri.so`
-and `kgsl_dri.so`, so tenderloin should get **freedreno** on its Adreno 220 (a2xx
-covers it) against msm DRM, rather than llvmpipe.
+None of the emulation figures above apply. An ARMv7 CPU, or an arm64 one whose
+kernel runs 32-bit code, executes the titles natively (see
+[running.md](running.md#the-launcher)). What GL they get depends on the Mesa in
+the sysroot, and `pdk-run` picks it in this order:
 
-This is the largest untested claim in the project. It needs `libgl1-mesa-dri` to
-carry the freedreno gallium driver for armel, and it has not been tried.
+| sysroot | GPU path | state |
+|---|---|---|
+| has `usr/lib/mesa26` from `tools/mk-mesa26.sh` | Mesa 26.2, Panfrost | verified on a PineTab2 (RK3566, Mali-G52): `OpenGL ES 3.1 Mesa 26.2.0`, `Mali-G52 r1 MC1 (Panfrost)` |
+| built by the `yocto/` multiconfig (`swrast,freedreno`) | freedreno, where `/dev/dri/renderD*` exists | titles ran on sargo (Pixel 3a, Adreno 615); see [yocto.md](yocto.md) |
+| assembled by the installer, or by `mk-sysroot.sh` alone | Debian bookworm armel Mesa 22.3 | no hardware gallium driver (armel targets ARMv5 hardware), so llvmpipe |
+
+`PDK_SOFTWARE_GL=1` forces llvmpipe on any of them.
+
+Under `qemu-user` the GPU is out of reach whatever the sysroot holds: freedreno
+needs msm DRM ioctls that qemu does not translate. That is why arm64 runs
+natively by default.
+
+On halium devices the GPU's driver is Android's, for the device's own
+architecture only. `PDK_HWGL=1` forwards a title's GL to a helper that makes it
+there: Quake HD went from 21.6 to 103.4 fps on the BraX3. See [hwgl.md](hwgl.md).
+
+Not tried: freedreno on the TouchPad's Adreno 220 (a2xx), and a hardware driver
+in the installer's download, which today brings only Debian's Mesa.

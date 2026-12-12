@@ -33,9 +33,11 @@ ARMCFLAGS := -O2 -fPIC -Wall -Wextra -Wno-unused-parameter
 HOSTCC  ?= clang
 HOSTCFLAGS := -O2 -Wall -static
 
+HWGL_STANDINS := libEGL.so.1 libGLESv1_CM.so.1 libGLESv2.so.2
+HWGL_ARM     := $(OUT)/hwgl/libhwgl.so $(addprefix $(OUT)/hwgl/,$(HWGL_STANDINS))
 ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
                $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so $(OUT)/libtitlefix.so $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
-               $(OUT)/glfwd/libEGL_title.so $(OUT)/libcxxarmel.so
+               $(OUT)/glfwd/libEGL_title.so $(OUT)/libcxxarmel.so $(OUT)/libselfexe.so $(HWGL_ARM)
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -50,9 +52,9 @@ $(OUT):
 # "undefined symbol: curl_easy_init". --no-as-needed keeps them recorded even
 # though this libpdl does not call into them itself.
 $(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c \
-                  src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h src/sysv_shm.c | $(OUT)
+                  src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h src/sysv_shm.c src/meminfo.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libpdl.so -o $@ src/libpdl.c src/present_geom.c src/pmlog_lock.c \
-	    src/pdl_js.c src/hybrid_wire.c src/sysv_shm.c -ldl -lpthread \
+	    src/pdl_js.c src/hybrid_wire.c src/sysv_shm.c src/meminfo.c -ldl -lpthread \
 	    -L$(SYSROOT)/usr/lib -Wl,--no-as-needed \
 	    -l:libcurl.so.4 -l:libssl.so.0.9.8 -l:libcrypto.so.0.9.8 -l:libsqlite3.so.0
 
@@ -116,6 +118,59 @@ $(OUT)/glfwd/libEGL_title.so: src/egl_forward.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libEGL_title.so -Wl,--no-as-needed -o $@ $< \
 	    -L$(SYSROOT)/usr/lib -l:libEGL.so.1 -ldl
 
+# --- hwgl: a title's GL on the device's GPU (src/hwgl) -----------------------
+# libhwgl.so encodes every EGL and GL call and sends it to pdk-hwgl, a helper
+# of the device's own architecture that makes it through the system EGL. The
+# stand-ins give it the names titles load; pdk-run puts usr/lib/hwgl first
+# when PDK_HWGL=1. The encoders and decoder are generated (make hwgl-regen).
+HWGL_DIR  := src/hwgl
+HWGL_GEN  := $(HWGL_DIR)/gen
+HWGL_INC  := -I$(HWGL_DIR) -I$(HWGL_GEN) -I$(HWGL_DIR)/include
+HWGL_HDRS := $(wildcard $(HWGL_DIR)/*.h $(HWGL_GEN)/*.h)
+HWGL_GUEST_SRC := $(HWGL_DIR)/guest.c $(HWGL_DIR)/compsize.c $(HWGL_GEN)/hwgl_gen_guest.c \
+                  $(HWGL_GEN)/wayland-android-protocol.c
+HWGL_HOST_SRC  := $(HWGL_DIR)/host.c $(HWGL_GEN)/hwgl_gen_host.c
+
+$(OUT)/hwgl/libhwgl.so: $(HWGL_GUEST_SRC) $(HWGL_HDRS) | $(OUT)
+	mkdir -p $(OUT)/hwgl
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden $(HWGL_INC) -shared -Wl,-soname,libhwgl.so \
+	    -Wl,-z,defs -Wl,-Bsymbolic-functions -o $@ $(HWGL_GUEST_SRC) \
+	    $(SYSROOT)/usr/lib/$(TRIPLE)/libwayland-client.so.0 -ldl -lpthread
+
+$(addprefix $(OUT)/hwgl/,$(HWGL_STANDINS)): $(OUT)/hwgl/%: $(HWGL_DIR)/standin.c $(OUT)/hwgl/libhwgl.so
+	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,$* -Wl,--no-as-needed -o $@ $< \
+	    -L$(OUT)/hwgl -l:libhwgl.so
+
+# The helper, for the device: HWGL_CC is a compiler for the device's own
+# architecture (aarch64 on the BraX3), not the titles'. It needs libEGL and libGLES loaded at startup, as
+# libhybris cannot be dlopen'ed (static TLS), but takes every symbol with
+# dlsym: so it links against empty libraries of those names, and builds
+# without the device's.
+HWGL_CC     ?= cc
+HWGL_CFLAGS ?= -O2 -g
+HWGL_WARN   := -Wall -Wextra -Wno-unused-parameter
+HWGL_STUBS  := $(addprefix $(OUT)/hwgl-stubs/,$(HWGL_STANDINS))
+
+$(HWGL_STUBS): $(OUT)/hwgl-stubs/%: $(HWGL_DIR)/standin.c
+	mkdir -p $(OUT)/hwgl-stubs
+	$(HWGL_CC) -shared -nostdlib -Wl,-soname,$* -o $@ $<
+
+$(OUT)/pdk-hwgl: $(HWGL_HOST_SRC) $(HWGL_HDRS) $(HWGL_STUBS) | $(OUT)
+	$(HWGL_CC) $(HWGL_CFLAGS) $(HWGL_WARN) $(HWGL_INC) $(LDFLAGS) -o $@ $(HWGL_HOST_SRC) -ldl \
+	    -Wl,--no-as-needed $(HWGL_STUBS) -Wl,--as-needed
+
+pdk-hwgl: $(OUT)/pdk-hwgl
+
+# Regenerate src/hwgl/gen from the Khronos registry (gl.xml, not kept here)
+# and the android_wlegl protocol.
+REGISTRY ?= gl.xml
+hwgl-regen:
+	python3 tools/hwgl-gen.py $(REGISTRY) --extra tools/hwgl-extra.txt --out $(HWGL_GEN)
+	wayland-scanner client-header $(HWGL_DIR)/protocol/wayland-android.xml \
+	    $(HWGL_GEN)/wayland-android-client-protocol.h
+	wayland-scanner private-code $(HWGL_DIR)/protocol/wayland-android.xml \
+	    $(HWGL_GEN)/wayland-android-protocol.c
+
 # --- one-word fixes to single titles' own code, preloaded by pdk-run --------
 # libstdc++'s symbols at Debian armel's versions, for a title's own libstdc++
 # under the PDK's Mesa (src/cxxarmel.c)
@@ -125,6 +180,10 @@ $(OUT)/libcxxarmel.so: src/cxxarmel.c src/cxxarmel.map | $(OUT)
 
 $(OUT)/libtitlefix.so: src/titlefix.c src/titlefix.h | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libtitlefix.so -o $@ src/titlefix.c
+
+# /proc/self/exe as the title for one started through the loader (src/selfexe.c)
+$(OUT)/libselfexe.so: src/selfexe.c src/selfexe.h | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libselfexe.so -o $@ src/selfexe.c -ldl
 
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
@@ -157,10 +216,15 @@ install: $(ARM_TARGETS)
 	install -m 0644 $(OUT)/libvfpvec.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libgles2frame.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libtitlefix.so $(SYSROOT)/usr/lib/
+	install -m 0644 $(OUT)/libselfexe.so $(SYSROOT)/usr/lib/
 	install -m 0644 $(OUT)/libcxxarmel.so $(SYSROOT)/usr/lib/
 	install -d $(SYSROOT)/usr/lib/glfwd
 	install -m 0644 $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
 	    $(OUT)/glfwd/libEGL_title.so $(SYSROOT)/usr/lib/glfwd/
+	install -d $(SYSROOT)/usr/lib/hwgl
+	install -m 0644 $(HWGL_ARM) $(SYSROOT)/usr/lib/hwgl/
+	ln -sf libEGL.so.1 $(SYSROOT)/usr/lib/hwgl/libEGL.so
+	ln -sf libGLESv2.so.2 $(SYSROOT)/usr/lib/hwgl/libGLESv2.so
 	ln -sf libSDL-1.2.so.0 $(SYSROOT)/usr/lib/libSDL.so
 	@echo "staged into $(SYSROOT)/usr/lib"
 
@@ -173,7 +237,8 @@ EPOCH   ?= $(shell git -C $(TOP) log -1 --format=%ct 2>/dev/null || echo 0)
 DIST    := $(OUT)/pdk-luneos-armel-$(VERSION).tar.xz
 DIST_LIBS := libpdl.so libSDL-1.2.so.0 libGLES_CM.so libSDL_cinema.so crashcatch.so libvfpvec.so \
              libgles2frame.so libtitlefix.so glfwd/libGLESv2.so glfwd/libGLESv1_CM.so \
-             glfwd/libEGL_title.so libcxxarmel.so
+             glfwd/libEGL_title.so libcxxarmel.so libselfexe.so \
+             hwgl/libhwgl.so $(addprefix hwgl/,$(HWGL_STANDINS))
 
 dist: $(DIST)
 
@@ -184,6 +249,8 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 	ln -s libSDL-1.2.so.0 $(OUT)/dist/sysroot/usr/lib/libSDL.so
 	ln -s libSDL-1.2.so.0 $(OUT)/dist/sysroot/usr/lib/libSDL-1.2.so
 	ln -s libpdl.so $(OUT)/dist/sysroot/usr/lib/libPDL.so
+	ln -s libEGL.so.1 $(OUT)/dist/sysroot/usr/lib/hwgl/libEGL.so
+	ln -s libGLESv2.so.2 $(OUT)/dist/sysroot/usr/lib/hwgl/libGLESv2.so
 	cd $(OUT)/dist && find . -mindepth 1 | LC_ALL=C sort | \
 	    tar --no-recursion --owner=0 --group=0 --numeric-owner --mode=go-w --mtime=@$(EPOCH) \
 	        -cf - -T - | xz -9 -T1 > $(abspath $@).tmp
@@ -198,7 +265,9 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
       $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local \
       $(OUT)/test_cxxarmel $(OUT)/test_cxxarmel_deb $(OUT)/test_glsl_fixup $(OUT)/test_pdl_js \
       $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin $(OUT)/test_sysv_shm \
-      $(OUT)/sysvtest/libPmLogLib.so
+      $(OUT)/sysvtest/libPmLogLib.so $(OUT)/test_meminfo \
+      $(OUT)/test_selfexe $(OUT)/selfexetest/libselfexe.so $(OUT)/selfexetest/selfexe_probe \
+      $(OUT)/selfexetest/selfexe_probe_lost
 	$(OUT)/test_cinema_stub
 	$(OUT)/test_texdecode
 	$(OUT)/test_glsl_fixup
@@ -214,6 +283,9 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_pdl_js
 	python3 tests/test_hybridd.py $(OUT)/hybridtest/pdk-hybridd $(OUT)/hybridtest/fake_plugin
 	$(OUT)/test_sysv_shm $(OUT)/sysvtest/libPmLogLib.so
+	$(OUT)/test_meminfo
+	$(OUT)/test_selfexe $(OUT)/selfexetest/libselfexe.so $(OUT)/selfexetest/selfexe_probe \
+	    $(OUT)/selfexetest/selfexe_probe_lost
 	$(OUT)/test_titlefix
 	cd $(OUT) && ./test_accel
 	$(OUT)/test_swframe
@@ -226,6 +298,8 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	 else echo "SKIP test_gles2_frame: needs the host's GLES 2 and EGL (pkg-config glesv2 egl)"; fi
 	@if pkg-config --exists glesv2 glesv1_cm egl; then $(MAKE) --no-print-directory test-gl-forward; \
 	 else echo "SKIP test_gl_forward: needs the host's GLES 2, GLES 1 and EGL (pkg-config)"; fi
+	@if pkg-config --exists egl wayland-client; then $(MAKE) --no-print-directory test-hwgl; \
+	 else echo "SKIP test_hwgl: needs the host's EGL and libwayland-client (pkg-config egl wayland-client)"; fi
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
 	python3 -I tests/test_pdk_run.py
@@ -336,6 +410,22 @@ $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/prese
 $(OUT)/test_palm_glattr: tests/test_palm_glattr.c src/palm_glattr.c src/palm_glattr.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_palm_glattr.c src/palm_glattr.c
 
+$(OUT)/test_selfexe: tests/test_selfexe.c src/selfexe.c src/selfexe.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_selfexe.c
+
+$(OUT)/selfexetest/libselfexe.so: src/selfexe.c src/selfexe.h | $(OUT)
+	mkdir -p $(OUT)/selfexetest
+	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -fvisibility=hidden -shared -o $@ src/selfexe.c -ldl
+
+$(OUT)/selfexetest/selfexe_probe: tests/selfexe_probe.c | $(OUT)
+	mkdir -p $(OUT)/selfexetest
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/selfexe_probe.c
+
+# The probe naming an interpreter of the loader's name that is not there.
+$(OUT)/selfexetest/selfexe_probe_lost: $(OUT)/selfexetest/selfexe_probe
+	cp $< $@
+	$(PATCHELF) --set-interpreter /nonexistent/$$(basename $$($(PATCHELF) --print-interpreter $<)) $@
+
 $(OUT)/test_titlefix: tests/test_titlefix.c src/titlefix.c src/titlefix.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -DTITLEFIX_NO_MALLOC -o $@ tests/test_titlefix.c src/titlefix.c
 
@@ -422,12 +512,12 @@ $(OUT)/test_pmlog_lock: tests/test_pmlog_lock.c $(OUT)/pmlogtest/libpmloglock.so
 
 # libpdl for the host, in front of the same libPmLogLib stub
 $(OUT)/pdltest/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_lock.c \
-                          src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h src/sysv_shm.c \
+                          src/pdl_js.c src/hybrid_wire.c src/hybrid_wire.h src/sysv_shm.c src/meminfo.c \
                           $(OUT)/pmlogtest/libPmLogLib.so
 	mkdir -p $(OUT)/pdltest/app
 	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -Wl,-soname,libpdl.so -o $@ \
 	    src/libpdl.c src/present_geom.c src/pmlog_lock.c src/pdl_js.c src/hybrid_wire.c src/sysv_shm.c \
-	    $(OUT)/pmlogtest/libPmLogLib.so -ldl -lpthread \
+	    src/meminfo.c $(OUT)/pmlogtest/libPmLogLib.so -ldl -lpthread \
 	    -Wl,-rpath,'$$ORIGIN/../pmlogtest'
 
 $(OUT)/pdltest/libifaddrsstub.so: tests/ifaddrs_stub.c
@@ -517,6 +607,9 @@ $(OUT)/hybridtest/fake_plugin: tests/hybrid_fake_plugin.c src/pdl_js.c src/hybri
 $(OUT)/test_sysv_shm: tests/test_sysv_shm.c src/sysv_shm.c | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -pthread -o $@ tests/test_sysv_shm.c src/sysv_shm.c -ldl
 
+$(OUT)/test_meminfo: tests/test_meminfo.c src/meminfo.c | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_meminfo.c -ldl
+
 $(OUT)/sysvtest/libPmLogLib.so: tests/sysv_pmlog_standin.c | $(OUT)
 	mkdir -p $(dir $@)
 	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -o $@ tests/sysv_pmlog_standin.c
@@ -552,7 +645,51 @@ test-gles-present: $(OUT)/test_gles_present
 	$(YOCTO_X86)/glibc/usr/lib/ld-linux-x86-64.so.2 \
 	    --library-path "$(OUT)/glestest:$(YOCTO_X86_LIBS)" $(OUT)/test_gles_present
 
+# hwgl end to end on the host: libhwgl (built for the host here) in the test,
+# pdk-hwgl on the host's EGL with no display. The host's Mesa often has no
+# GLES 1; YOCTO_X86's has, and is used for the helper when given.
+HWGL_TEST_FLAGS ?= -O1 -g
+HWGL_ZDEFS      ?= -Wl,-z,defs     # empty for sanitizers: their runtime is the test's
+$(OUT)/hwgltest/libhwgl.so: $(HWGL_GUEST_SRC) $(HWGL_HDRS)
+	mkdir -p $(OUT)/hwgltest
+	$(HOSTCC) $(HWGL_TEST_FLAGS) $(HWGL_WARN) -fPIC -fvisibility=hidden $(HWGL_INC) -shared \
+	    -Wl,-soname,libhwgl.so $(HWGL_ZDEFS) -Wl,-Bsymbolic-functions -o $@ $(HWGL_GUEST_SRC) \
+	    -lwayland-client -ldl -lpthread
+
+$(OUT)/hwgltest/test_hwgl: tests/test_hwgl.c $(OUT)/hwgltest/libhwgl.so
+	$(HOSTCC) $(HWGL_TEST_FLAGS) -Wall -Wextra -I$(HWGL_DIR)/include -o $@ $< \
+	    -L$(OUT)/hwgltest -l:libhwgl.so -Wl,-rpath,'$$ORIGIN' -lpthread
+
+$(OUT)/hwgltest/pdk-hwgl: $(HWGL_HOST_SRC) $(HWGL_HDRS) $(HWGL_STUBS)
+	mkdir -p $(OUT)/hwgltest
+	$(HOSTCC) $(HWGL_TEST_FLAGS) $(HWGL_WARN) $(HWGL_INC) -o $@ $(HWGL_HOST_SRC) -ldl \
+	    -Wl,--no-as-needed $(HWGL_STUBS) -Wl,--as-needed
+
+$(OUT)/hwgltest/test_hwgl_wire: tests/test_hwgl_wire.c $(HWGL_HDRS)
+	mkdir -p $(OUT)/hwgltest
+	$(HOSTCC) $(HWGL_TEST_FLAGS) -Wall -Wextra -I$(HWGL_DIR) -I$(HWGL_GEN) -o $@ $<
+
+# The helper through YOCTO_X86's loader and Mesa: libhwgl starts it by path.
+$(OUT)/hwgltest/pdk-hwgl-yocto: $(OUT)/hwgltest/pdk-hwgl
+	printf '#!/bin/sh\nexec %s --library-path "%s" %s "$$@"\n' \
+	    "$(YOCTO_X86)/glibc/usr/lib/ld-linux-x86-64.so.2" "$(YOCTO_X86_LIBS)" \
+	    "$(abspath $<)" > $@
+	chmod +x $@
+
+# (Sanitized: HOSTCC=... HWGL_CC=... HWGL_ZDEFS= HWGL_TEST_FLAGS="-O1 -g -fsanitize=...")
+test-hwgl: export LSAN_OPTIONS = suppressions=$(abspath tests/hwgl-lsan.supp)
+test-hwgl: $(OUT)/hwgltest/test_hwgl $(OUT)/hwgltest/pdk-hwgl $(OUT)/hwgltest/test_hwgl_wire
+	EGL_PLATFORM=surfaceless $(OUT)/hwgltest/test_hwgl_wire $(OUT)/hwgltest/pdk-hwgl
+	@if [ -n "$(YOCTO_X86)" ]; then \
+	    $(MAKE) --no-print-directory $(OUT)/hwgltest/pdk-hwgl-yocto && \
+	    PDK_HWGL_HELPER=$(abspath $(OUT))/hwgltest/pdk-hwgl-yocto PDK_HWGL_EGL_PLATFORM=surfaceless \
+	        $(OUT)/hwgltest/test_hwgl; \
+	 else \
+	    PDK_HWGL_HELPER=$(abspath $(OUT))/hwgltest/pdk-hwgl PDK_HWGL_EGL_PLATFORM=surfaceless \
+	        $(OUT)/hwgltest/test_hwgl --no-gles1; \
+	 fi
+
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all sysroot install clean run egl test dist test-gles-present test-gl-forward test-hybrid-page
+.PHONY: all sysroot install clean run egl test dist pdk-hwgl hwgl-regen test-hwgl test-gles-present test-gl-forward test-hybrid-page
