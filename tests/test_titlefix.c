@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../src/titlefix.h"
@@ -191,6 +192,8 @@ static void zero_heap_titles(void)
 {
     CHECK(titlefix_zero_heap("dungeonhunter"));
     CHECK(titlefix_zero_heap("clockwork.exe"));
+    CHECK(titlefix_zero_heap("Uno"));
+    CHECK(!titlefix_zero_heap("uno"));
     CHECK(!titlefix_zero_heap("clockwork"));
     CHECK(!titlefix_zero_heap("DungeonHunter"));
     CHECK(!titlefix_zero_heap("dungeonhunter2"));
@@ -433,6 +436,49 @@ static void fifa_entry(void)
     munmap(map, FIFA_SPAN);
 }
 
+// UNO: setApplicationPath's new char[i + 1] made new char[i + 2]; any other
+// build, or a binary of another name, left alone.
+#define UNO_SPAN 0x120000u
+#define UNO_ADD 0x11b0c4u
+static void uno_entry(void)
+{
+    size_t n = 0;
+    const struct titlefix *table = titlefix_table(&n), *e = NULL;
+    for (size_t i = 0; i < n; i++)
+        if (strcmp(table[i].exe, "Uno") == 0)
+            e = &table[i];
+    CHECK(e != NULL);
+    if (!e)
+        return;
+    CHECK(e->vaddr + (uintptr_t)4 * e->at == UNO_ADD);
+    char *map = mmap(NULL, UNO_SPAN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(map != MAP_FAILED);
+    if (map == MAP_FAILED)
+        return;
+    const uintptr_t base = (uintptr_t)map;
+    const struct titlefix_seg seg = { base, base + UNO_SPAN };
+    for (int build = 0; build < 3; build++) {
+        memcpy(map + e->vaddr, e->want, 4 * (size_t)e->nwant);
+        if (build == 1)
+            map[e->vaddr + (uintptr_t)4 * 2] ^= 1;      // another build: compares with another byte
+        CHECK(mprotect(map, UNO_SPAN, PROT_READ | PROT_EXEC) == 0);
+        const int made = titlefix_apply(e, 1, build == 2 ? "uno" : "Uno", base, &seg, 1);
+        const uint32_t add = *(const volatile uint32_t *)(map + UNO_ADD);
+        if (build == 0) {
+            CHECK(made == 1);
+            // add (opcode 0100, no S), r3 to r3, of 2
+            CHECK((add & 0xfff00000u) == 0xe2800000u && ((add >> 12) & 0xf) == 3 && ((add >> 16) & 0xf) == 3);
+            CHECK(arm_add_imm(add) == 2);
+            CHECK(arm_add_imm(0xe2833001u) == 1);       // what it was
+        } else {
+            CHECK(made == 0);
+            CHECK(add == 0xe2833001u);
+        }
+        CHECK(mprotect(map, UNO_SPAN, PROT_READ | PROT_WRITE) == 0);
+    }
+    munmap(map, UNO_SPAN);
+}
+
 static int run(const char *name, void (*fn)(void))
 {
     const int before = failures;
@@ -441,8 +487,182 @@ static int run(const char *name, void (*fn)(void))
     return failures != before;
 }
 
-int main(void)
+// apkenv's streams: buffers on 128 bytes, so the bits bionic's ferror (0x40)
+// and feof (0x20) macros read are 0 in any glibc FILE; other programs' as
+// glibc makes them. The stream and its buffer are read through glibc's own
+// FILE fields, as the macros do on the device.
+#define ALIGNED(p) ((((uintptr_t)(p)) & 127) == 0)
+
+static int s_tmpdir_ok;
+static char s_tmpdir[64];
+
+static const char *tmp_file(void)
 {
+    static char path[96];
+    if (!s_tmpdir_ok) {
+        // under the build's own folder, not /tmp
+        strcpy(s_tmpdir, "test_titlefix.stdio.XXXXXX");
+        if (!mkdtemp(s_tmpdir)) {
+            perror("mkdtemp");
+            exit(2);
+        }
+        s_tmpdir_ok = 1;
+    }
+    snprintf(path, sizeof(path), "%s/f", s_tmpdir);
+    return path;
+}
+
+static void bionic_stdio_wanted(void)
+{
+    CHECK(titlefix_bionic_stdio_wanted("apkenv"));
+    CHECK(!titlefix_bionic_stdio_wanted("apkenv2"));
+    CHECK(!titlefix_bionic_stdio_wanted("Uno"));
+    CHECK(!titlefix_bionic_stdio_wanted(NULL));
+}
+
+static void bionic_stdio_streams(void)
+{
+    const char *path = tmp_file();
+    FILE *w = fopen(path, "w");
+    CHECK(w != NULL);
+    if (!w)
+        return;
+    for (int i = 0; i < 40000; i++)
+        fputc('a' + i % 26, w);
+    CHECK(fclose(w) == 0);
+
+    char buf[300];
+    for (int round = 0; round < 64; round++) {
+        // other allocations in between, so the buffer would land anywhere
+        void *spacer = malloc(8u * (size_t)(round + 1));
+        titlefix_bionic_stdio(1);
+        FILE *f = fopen(path, "r");
+        CHECK(f != NULL);
+        if (!f) {
+            free(spacer);
+            break;
+        }
+        CHECK(titlefix_bionic_stdio_streams() == 1);
+        CHECK(fread(buf, 1, sizeof(buf), f) == sizeof(buf));
+        CHECK(ALIGNED(f->_IO_buf_base) && ALIGNED(f->_IO_read_base));
+        CHECK(!ferror(f) && !feof(f));
+        CHECK(buf[0] == 'a' && buf[27] == 'b');
+        // past the end: feof set by glibc, the buffer still on 128 bytes
+        CHECK(fseek(f, -10, SEEK_END) == 0);
+        CHECK(fread(buf, 1, sizeof(buf), f) == 10);
+        CHECK(feof(f) && ALIGNED(f->_IO_read_base));
+        // freopen keeps the stream's buffer
+        f = freopen(path, "r", f);
+        CHECK(f != NULL);
+        if (f) {
+            CHECK(titlefix_bionic_stdio_streams() == 1);
+            CHECK(fread(buf, 1, 16, f) == 16);
+            CHECK(ALIGNED(f->_IO_read_base));
+            CHECK(fclose(f) == 0);
+        }
+        CHECK(titlefix_bionic_stdio_streams() == 0);
+        free(spacer);
+    }
+
+    titlefix_bionic_stdio(1);
+    FILE *t = tmpfile();
+    CHECK(t != NULL);
+    if (t) {
+        CHECK(titlefix_bionic_stdio_streams() == 1);
+        CHECK(fputs("x", t) >= 0 && fflush(t) == 0);
+        CHECK(ALIGNED(t->_IO_buf_base));
+        CHECK(fseek(t, 0, SEEK_SET) == 0);
+        CHECK(fgetc(t) == 'x');
+        CHECK(fclose(t) == 0);
+    }
+    CHECK(titlefix_bionic_stdio_streams() == 0);
+    titlefix_bionic_stdio(0);
+}
+
+static void bionic_stdio_fdopen(void)
+{
+    const char *path = tmp_file();
+    titlefix_bionic_stdio(1);
+    FILE *a = fopen(path, "r");
+    CHECK(a != NULL);
+    if (!a)
+        return;
+    const int fd = dup(fileno(a));
+    CHECK(fd >= 0);
+    FILE *f = fd >= 0 ? fdopen(fd, "r") : NULL;
+    CHECK(f != NULL);
+    if (f) {
+        CHECK(titlefix_bionic_stdio_streams() == 2);
+        CHECK(fgetc(f) == 'a');
+        CHECK(ALIGNED(f->_IO_read_base));
+        CHECK(fclose(f) == 0);
+    }
+    CHECK(fclose(a) == 0);
+    CHECK(titlefix_bionic_stdio_streams() == 0);
+    titlefix_bionic_stdio(0);
+}
+
+// Not in apkenv: glibc's buffers, none of ours.
+static void bionic_stdio_off(void)
+{
+    const char *path = tmp_file();
+    titlefix_bionic_stdio(0);
+    FILE *f = fopen(path, "r");
+    CHECK(f != NULL);
+    FILE *t = tmpfile();
+    CHECK(t != NULL);
+    CHECK(titlefix_bionic_stdio_streams() == 0);
+    if (f) {
+        CHECK(fgetc(f) == 'a');
+        CHECK(fclose(f) == 0);
+    }
+    if (t)
+        CHECK(fclose(t) == 0);
+    unlink(path);
+    rmdir(s_tmpdir);
+    s_tmpdir_ok = 0;
+}
+
+// Started under the name apkenv, as by the next test: the library has its
+// streams aligned from the start, before any test turns that on.
+static int as_apkenv(const char *self)
+{
+    FILE *f = fopen(self, "r");
+    if (!f)
+        return 3;
+    const int ok = titlefix_bionic_stdio_streams() == 1 && fgetc(f) != EOF && ALIGNED(f->_IO_read_base);
+    fclose(f);
+    return ok && titlefix_bionic_stdio_streams() == 0 ? 0 : 4;
+}
+
+static void apkenv_named(void)
+{
+    char dir[64] = "test_titlefix.name.XXXXXX", link_[96], self[512];
+    CHECK(mkdtemp(dir) != NULL);
+    const ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    CHECK(n > 0);
+    if (n <= 0)
+        return;
+    self[n] = '\0';
+    snprintf(link_, sizeof(link_), "%s/apkenv", dir);
+    CHECK(symlink(self, link_) == 0);
+    const pid_t pid = fork();
+    if (pid == 0) {
+        execl(link_, link_, (char *)NULL);
+        _exit(5);
+    }
+    int st = -1;
+    CHECK(pid > 0 && waitpid(pid, &st, 0) == pid);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    unlink(link_);
+    rmdir(dir);
+}
+
+int main(int argc, char **argv)
+{
+    (void)argc;
+    if (strcmp(titlefix_basename(argv[0]), "apkenv") == 0)
+        return as_apkenv(argv[0]);
     int bad = 0;
     bad += run("fixed when name, place and words match", fixed_when_all_match);
     bad += run("another title left alone", another_title_left_alone);
@@ -457,6 +677,12 @@ int main(void)
     bad += run("RoboCop's apkenv: its strings told from its objects", apkenv_strings);
     bad += run("RoboCop's apkenv: its JNIEnv given our call, which calls its own", apkenv_entry);
     bad += run("FIFA 10: its task's stack 4 MB larger", fifa_entry);
+    bad += run("UNO: room for its application path's NUL", uno_entry);
+    bad += run("bionic stdio for apkenv only", bionic_stdio_wanted);
+    bad += run("apkenv's streams: buffers on 128 bytes, read and reopened", bionic_stdio_streams);
+    bad += run("apkenv's streams: fdopen too", bionic_stdio_fdopen);
+    bad += run("other programs' streams: glibc's buffers", bionic_stdio_off);
+    bad += run("started as apkenv: aligned from the start", apkenv_named);
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad != 0;
 }
