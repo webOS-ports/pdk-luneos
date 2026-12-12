@@ -52,7 +52,8 @@ WRAP = {
     'glDisableVertexAttribArray', 'glPixelStorei', 'glDrawArrays',
     'glFinish', 'glFlush', 'glGetError',
     'glGetVertexAttribiv', 'glGetVertexAttribfv', 'glBufferData', 'glBufferSubData',
-    'glGetBufferParameteriv',
+    'glGetBufferParameteriv', 'glEnable', 'glDisable', 'glIsEnabled',
+    'glClipPlanef', 'glClipPlanex', 'glGetClipPlanef', 'glGetClipPlanex',
 }
 # Sizes the registry leaves out.
 LEN_OVERRIDE = {('glGetFixedv', 'params'): 'COMPSIZE(pname)'}
@@ -257,12 +258,16 @@ def emit_host(cmds, ops):
             else:
                 o.append('        void *a_%s = hwgl_rd_out(r);' % p.name)
                 args.append('a_' + p.name)
-        o.append('        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "%s");' % c.name)
+        o.append('        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "%s");' % c.name)
+        # No function under this context's API (a GLES 2 one under GLES 1):
+        # nothing is done, as Mesa does, and the outputs stay zero.
         call = 'fn(%s)' % ', '.join(args)
         if rv:
-            o.append('        uint32_t ret = (uint32_t)%s;' % call)
+            o.append('        uint32_t ret = 0;')
+            o.append('        if (fn) ret = (uint32_t)%s;' % call)
         else:
-            o.append('        %s;' % call)
+            o.append('        if (fn) %s;' % call)
+        o.append('        else hwgl_host_missing("%s");' % c.name)
         if sync:
             o.append('        hwgl_reply_begin(r);')
             if rv:

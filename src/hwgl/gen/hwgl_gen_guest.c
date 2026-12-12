@@ -334,7 +334,7 @@ HWGL_HIDDEN void hwgl_enc_glClientActiveTexture(GLenum texture)
     hwgl_unlock();
 }
 
-HWGL_EXPORT void glClipPlanef(GLenum p, const GLfloat *eqn)
+HWGL_HIDDEN void hwgl_enc_glClipPlanef(GLenum p, const GLfloat *eqn)
 {
     size_t n_eqn = ((size_t)(4) * 4);
     hwgl_lock();
@@ -345,7 +345,7 @@ HWGL_EXPORT void glClipPlanef(GLenum p, const GLfloat *eqn)
     hwgl_unlock();
 }
 
-HWGL_EXPORT void glClipPlanex(GLenum plane, const GLfixed *equation)
+HWGL_HIDDEN void hwgl_enc_glClipPlanex(GLenum plane, const GLfixed *equation)
 {
     size_t n_equation = ((size_t)(4) * 4);
     hwgl_lock();
@@ -655,7 +655,7 @@ HWGL_EXPORT void glDetachShader(GLuint program, GLuint shader)
     hwgl_unlock();
 }
 
-HWGL_EXPORT void glDisable(GLenum cap)
+HWGL_HIDDEN void hwgl_enc_glDisable(GLenum cap)
 {
     hwgl_lock();
     hwgl_begin(HWGL_OP_glDisable);
@@ -716,7 +716,7 @@ HWGL_EXPORT void glDrawTexxvOES(const GLfixed *coords)
     hwgl_unlock();
 }
 
-HWGL_EXPORT void glEnable(GLenum cap)
+HWGL_HIDDEN void hwgl_enc_glEnable(GLenum cap)
 {
     hwgl_lock();
     hwgl_begin(HWGL_OP_glEnable);
@@ -1096,7 +1096,7 @@ HWGL_HIDDEN void hwgl_enc_glGetBufferParameteriv(GLenum target, GLenum pname, GL
     hwgl_unlock();
 }
 
-HWGL_EXPORT void glGetClipPlanef(GLenum plane, GLfloat *equation)
+HWGL_HIDDEN void hwgl_enc_glGetClipPlanef(GLenum plane, GLfloat *equation)
 {
     size_t n_equation = ((size_t)(4) * 4);
     hwgl_lock();
@@ -1109,7 +1109,7 @@ HWGL_EXPORT void glGetClipPlanef(GLenum plane, GLfloat *equation)
     hwgl_unlock();
 }
 
-HWGL_EXPORT void glGetClipPlanex(GLenum plane, GLfixed *equation)
+HWGL_HIDDEN void hwgl_enc_glGetClipPlanex(GLenum plane, GLfixed *equation)
 {
     size_t n_equation = ((size_t)(4) * 4);
     hwgl_lock();
@@ -1582,7 +1582,7 @@ HWGL_EXPORT GLboolean glIsBuffer(GLuint buffer)
     return r;
 }
 
-HWGL_EXPORT GLboolean glIsEnabled(GLenum cap)
+HWGL_HIDDEN GLboolean hwgl_enc_glIsEnabled(GLenum cap)
 {
     GLboolean r;
     hwgl_lock();

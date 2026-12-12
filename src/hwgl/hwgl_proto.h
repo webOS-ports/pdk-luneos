@@ -46,6 +46,9 @@ enum {
     HWGL_OP_E_DESTROY_IMAGE,     /* id -> ok */
     HWGL_OP_G_EGL_IMAGE_TARGET,  /* 0 texture or 1 renderbuffer, target, image */
     HWGL_OP_E_BIND_TEX_IMAGE,    /* surface, buffer, 1 bind or 0 release -> ok, err */
+    HWGL_OP_E_PRESENT_PENDING,   /* surface -> the slot whose copy was still
+                                  * running at the last swap, or HWGL_NULL;
+                                  * sent when the title stopped swapping */
 };
 
 /* Calls made in the current context (a swap reads its pixels): the helper

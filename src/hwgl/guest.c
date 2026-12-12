@@ -405,14 +405,24 @@ static void on_crash(int sig, siginfo_t *si, void *uc)
     raise(sig);
 }
 
+/* Only a signal nobody handles yet. libvfpvec handles SIGILL on purpose: it
+ * makes a title's short-vector "vmsr fpscr" undefined and emulates the
+ * routine from the trap. Taking SIGILL over killed Asphalt 5 at its first one
+ * whenever PDK_HWGL_DEBUG was set, and a runtime that handles SIGSEGV for its
+ * null checks (Mono) would die the same way. */
 static void crash_reporter(void)
 {
+    static const int sigs[] = { SIGSEGV, SIGBUS, SIGILL };
     struct sigaction sa = { 0 };
     sa.sa_sigaction = on_crash;
     sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
-    sigaction(SIGSEGV, &sa, NULL);
-    sigaction(SIGBUS, &sa, NULL);
-    sigaction(SIGILL, &sa, NULL);
+    for (size_t i = 0; i < sizeof sigs / sizeof sigs[0]; i++) {
+        struct sigaction old;
+        if (sigaction(sigs[i], NULL, &old) != 0)
+            continue;
+        if (!(old.sa_flags & SA_SIGINFO) && (old.sa_handler == SIG_DFL || old.sa_handler == SIG_IGN))
+            sigaction(sigs[i], &sa, NULL);
+    }
 }
 
 /* The helper is built for the device (aarch64, or hard-float armhf) and must
@@ -894,6 +904,86 @@ EXPORT void glGetPointerv(GLenum pname, void **params)
         *params = a ? (void *)a->ptr : NULL;
 }
 
+void glGetIntegerv(GLenum, GLint *);
+void hwgl_enc_glEnable(GLenum);
+void hwgl_enc_glDisable(GLenum);
+GLboolean hwgl_enc_glIsEnabled(GLenum);
+void hwgl_enc_glClipPlanef(GLenum, const GLfloat *);
+void hwgl_enc_glClipPlanex(GLenum, const GLfixed *);
+void hwgl_enc_glGetClipPlanef(GLenum, GLfloat *);
+void hwgl_enc_glGetClipPlanex(GLenum, GLfixed *);
+
+/* GLES 1 has GL_MAX_CLIP_PLANES user clip planes, at least one: Mesa six,
+ * Mali one. Palm titles ask about the planes their GPU had (Monopoly calls
+ * glIsEnabled on six), and the driver's GL_INVALID_ENUM for the others stood
+ * until the title's own glGetError after a texture upload, which took it for
+ * a failed font: Monopoly fell over. A plane past the driver's is off, and
+ * a call on it does nothing and raises nothing, as where it exists unused. */
+static int clip_absent(GLenum cap)
+{
+    if (cap < 0x3000 || cap > 0x3005 || cs->version != 1)   /* GL_CLIP_PLANE0..5 */
+        return 0;
+    static GLint max;
+    GLint m = __atomic_load_n(&max, __ATOMIC_RELAXED);
+    if (!m) {
+        /* PDK_HWGL_CLIP_PLANES=<n>: take the driver to have n (the tests,
+         * on a Mesa with six, take Mali's one). */
+        const char *e = getenv("PDK_HWGL_CLIP_PLANES");
+        m = e && *e ? atoi(e) : 0;
+        if (m < 1)
+            glGetIntegerv(0x0D32, &m);                        /* GL_MAX_CLIP_PLANES */
+        if (m < 1)
+            m = 1;
+        __atomic_store_n(&max, m, __ATOMIC_RELAXED);
+    }
+    return (GLint)(cap - 0x3000) >= m;
+}
+
+EXPORT void glEnable(GLenum cap)
+{
+    if (!clip_absent(cap))
+        hwgl_enc_glEnable(cap);
+}
+
+EXPORT void glDisable(GLenum cap)
+{
+    if (!clip_absent(cap))
+        hwgl_enc_glDisable(cap);
+}
+
+EXPORT GLboolean glIsEnabled(GLenum cap)
+{
+    return clip_absent(cap) ? 0 : hwgl_enc_glIsEnabled(cap);
+}
+
+EXPORT void glClipPlanef(GLenum p, const GLfloat *eqn)
+{
+    if (!clip_absent(p))
+        hwgl_enc_glClipPlanef(p, eqn);
+}
+
+EXPORT void glClipPlanex(GLenum p, const GLfixed *eqn)
+{
+    if (!clip_absent(p))
+        hwgl_enc_glClipPlanex(p, eqn);
+}
+
+EXPORT void glGetClipPlanef(GLenum p, GLfloat *eqn)
+{
+    if (!clip_absent(p))
+        hwgl_enc_glGetClipPlanef(p, eqn);
+    else if (eqn)
+        memset(eqn, 0, 4 * sizeof *eqn);
+}
+
+EXPORT void glGetClipPlanex(GLenum p, GLfixed *eqn)
+{
+    if (!clip_absent(p))
+        hwgl_enc_glGetClipPlanex(p, eqn);
+    else if (eqn)
+        memset(eqn, 0, 4 * sizeof *eqn);
+}
+
 void hwgl_enc_glGetVertexAttribiv(GLuint, GLenum, GLint *);
 void hwgl_enc_glGetVertexAttribfv(GLuint, GLenum, GLfloat *);
 
@@ -923,15 +1013,24 @@ EXPORT void glGetVertexAttribiv(GLuint i, GLenum pname, GLint *p)
     if (p && attrib_state(i, pname, &v)) {
         if (debug() && pname == 0x8622) {
             static int told;
-            GLint h = -1;
-            hwgl_enc_glGetVertexAttribiv(i, pname, &h);
-            if (h != v && told++ < 10)
-                logf_("attribute %u: the helper says enabled %d, the title set %d", i, h, v);
+            /* room for the four values the encoder takes any pname to
+             * return: one GLint here was 12 bytes short, and the copy
+             * overwrote saved registers (Temple Run 2 fell over in
+             * apkenv_fbo_es2_present with PDK_HWGL_DEBUG set) */
+            GLint h[4] = { -1, -1, -1, -1 };
+            hwgl_enc_glGetVertexAttribiv(i, pname, h);
+            if (h[0] != v && told++ < 10)
+                logf_("attribute %u: the helper says enabled %d, the title set %d", i, h[0], v);
         }
         *p = v;
         return;
     }
-    hwgl_enc_glGetVertexAttribiv(i, pname, p);
+    /* The encoder returns four values: GL_CURRENT_VERTEX_ATTRIB has four,
+     * any other pname one (into the title's one GLint). */
+    GLint four[4] = { 0, 0, 0, 0 };
+    hwgl_enc_glGetVertexAttribiv(i, pname, four);
+    if (p)
+        memcpy(p, four, (pname == 0x8626 ? 4 : 1) * sizeof *p);
 }
 
 EXPORT void glGetVertexAttribfv(GLuint i, GLenum pname, GLfloat *p)
@@ -941,7 +1040,10 @@ EXPORT void glGetVertexAttribfv(GLuint i, GLenum pname, GLfloat *p)
         *p = (GLfloat)v;
         return;
     }
-    hwgl_enc_glGetVertexAttribfv(i, pname, p);
+    GLfloat four[4] = { 0, 0, 0, 0 };
+    hwgl_enc_glGetVertexAttribfv(i, pname, four);
+    if (p)
+        memcpy(p, four, (pname == 0x8626 ? 4 : 1) * sizeof *p);
 }
 
 EXPORT void glGetVertexAttribPointerv(GLuint i, GLenum pname, void **p)
@@ -1103,13 +1205,24 @@ EXPORT void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *sr
     hwgl_unlock();
 }
 
+/* Kept per name and GLES version: a GLES 1 and a GLES 2 context of one
+ * driver differ in GL_VERSION and GL_EXTENSIONS. With one cache for both, a
+ * title's GLES 1 context after a GLES 2 one was told GLES 3.2: the frame
+ * shims took it for a GLES 2 one (PCSX ReARMed). None with no context. */
 EXPORT const GLubyte *glGetString(GLenum name)
 {
-    static struct { GLenum name; char *s; } cache[8];
-    for (int i = 0; i < 8; i++)
-        if (cache[i].s && cache[i].name == name)
-            return (const GLubyte *)cache[i].s;
+    static struct { GLenum name; EGLint version; char *s; } cache[16];
     hwgl_lock();
+    EGLint version = cs->version;
+    if (cs == &no_context) {
+        hwgl_unlock();
+        return NULL;
+    }
+    for (int i = 0; i < 16; i++)
+        if (cache[i].s && cache[i].name == name && cache[i].version == version) {
+            hwgl_unlock();
+            return (const GLubyte *)cache[i].s;
+        }
     hwgl_begin(HWGL_OP_G_GET_STRING);
     hwgl_put32(name);
     hwgl_end();
@@ -1121,15 +1234,16 @@ EXPORT const GLubyte *glGetString(GLenum name)
         if (s)
             memcpy(s, ibuf + ipos, n);
     }
-    hwgl_unlock();
-    if (!s)
-        return NULL;
-    for (int i = 0; i < 8; i++)
+    /* A GL string stays valid: one past the cache (no GL names 8 a version)
+     * is answered and not freed. */
+    for (int i = 0; s && i < 16; i++)
         if (!cache[i].s) {
             cache[i].name = name;
+            cache[i].version = version;
             cache[i].s = s;
             break;
         }
+    hwgl_unlock();
     return (const GLubyte *)s;
 }
 
@@ -1170,6 +1284,7 @@ struct wl_egl_window {
 /* One on screen, one the GPU is still copying into, one being handed over,
  * one spare for the compositor's late release. */
 #define SLOTS 4
+#define OLD (2 * SLOTS)
 
 struct surface {
     int window;
@@ -1184,6 +1299,11 @@ struct surface {
     struct wl_shm_pool *pool;
     struct wl_buffer *buf[SLOTS];
     int busy[SLOTS];
+    /* buffers of an earlier size the compositor still held at the resize */
+    struct wl_buffer *old[OLD];
+    int old_busy[OLD];
+    double swapped_at;          /* the last swap, for the flush thread */
+    struct surface *next_win;   /* the list of window surfaces */
 };
 
 static struct wl_display *wl_dpy;
@@ -1191,6 +1311,11 @@ static struct wl_event_queue *queue;
 static struct wl_shm *shm;
 static struct android_wlegl *wlegl;
 static int swap_interval = -1;   /* -1: not yet read from PDK_HWGL_SWAP_INTERVAL */
+/* What each window surface shows: its buffers, pending frame and the list of
+ * windows, for eglSwapBuffers and the flush thread. Taken before hwgl_lock. */
+static pthread_mutex_t surf_mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t flush_cv;
+static struct surface *windows;
 
 static void reg_global(void *d, struct wl_registry *r, uint32_t name,
                        const char *iface, uint32_t ver)
@@ -1228,8 +1353,18 @@ static void buf_release(void *data, struct wl_buffer *b)
 }
 static const struct wl_buffer_listener buf_listener = { buf_release };
 
+static void reap_old(struct surface *s, int all)
+{
+    for (int i = 0; i < OLD; i++)
+        if (s->old[i] && (all || !s->old_busy[i])) {
+            wl_buffer_destroy(s->old[i]);
+            s->old[i] = NULL;
+        }
+}
+
 static void drop_buffers(struct surface *s)
 {
+    reap_old(s, 1);
     s->gpu = 0;
     s->pending = -1;
     if (s->frame) {
@@ -1242,6 +1377,43 @@ static void drop_buffers(struct surface *s)
             s->buf[i] = NULL;
             s->busy[i] = 0;
         }
+    if (s->pool) {
+        wl_shm_pool_destroy(s->pool);
+        s->pool = NULL;
+    }
+    if (s->fd >= 0) {
+        close(s->fd);
+        s->fd = -1;
+    }
+}
+
+/* At a resize: a buffer the compositor still holds (the one on screen among
+ * them) is destroyed when it gives it back, not now. A wl_buffer destroyed
+ * while attached leaves the surface nothing to show until the next frame,
+ * and a title that draws nothing more after its resize showed the launcher
+ * (Snes9x, ScummVM). The shared memory stays while its buffers do. */
+static void retire_buffers(struct surface *s)
+{
+    reap_old(s, 0);
+    for (int i = 0; i < SLOTS; i++) {
+        struct wl_buffer *b = s->buf[i];
+        if (!b)
+            continue;
+        s->buf[i] = NULL;
+        int k = 0;
+        while (s->busy[i] && k < OLD && s->old[k])
+            k++;
+        if (s->busy[i] && k < OLD) {
+            s->old[k] = b;
+            s->old_busy[k] = 1;
+            wl_buffer_set_user_data(b, &s->old_busy[k]);
+        } else {
+            wl_buffer_destroy(b);
+        }
+        s->busy[i] = 0;
+    }
+    s->gpu = 0;
+    s->pending = -1;
     if (s->pool) {
         wl_shm_pool_destroy(s->pool);
         s->pool = NULL;
@@ -1726,6 +1898,10 @@ static EGLSurface window_surface(EGLConfig c, struct wl_egl_window *win)
         egl_error = err ? err : EGL_BAD_ALLOC;
         return EGL_NO_SURFACE;
     }
+    pthread_mutex_lock(&surf_mtx);
+    s->next_win = windows;
+    windows = s;
+    pthread_mutex_unlock(&surf_mtx);
     if (debug())
         logf_("window surface %u, %dx%d", s->id, s->w, s->h);
     return (EGLSurface)s;
@@ -1795,6 +1971,12 @@ EXPORT EGLBoolean eglDestroySurface(EGLDisplay d, EGLSurface surf)
     struct surface *s = surf;
     if (!s)
         return fail(EGL_BAD_SURFACE);
+    pthread_mutex_lock(&surf_mtx);
+    for (struct surface **p = &windows; *p; p = &(*p)->next_win)
+        if (*p == s) {
+            *p = s->next_win;
+            break;
+        }
     hwgl_lock();
     hwgl_begin(HWGL_OP_E_DESTROY_SURFACE);
     hwgl_put32(s->id);
@@ -1803,6 +1985,7 @@ EXPORT EGLBoolean eglDestroySurface(EGLDisplay d, EGLSurface surf)
     hwgl_get32();
     hwgl_unlock();
     drop_buffers(s);
+    pthread_mutex_unlock(&surf_mtx);
     free(s);
     return EGL_TRUE;
 }
@@ -1911,20 +2094,111 @@ static double now(void)
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
-EXPORT EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface surf)
+static int no_commit = -1;   /* PDK_HWGL_NOCOMMIT=1: frames are drawn, never shown */
+
+/* Shows a frame the helper has finished: attached and committed, with a frame
+ * callback asked for when swaps wait for the display. */
+static void commit_frame(struct surface *s, uint32_t ready)
+{
+    s->busy[ready] = 1;
+    if (swap_interval > 0 && !s->frame) {
+        struct wl_surface *ws = wl_proxy_create_wrapper(s->win->surface);
+        wl_proxy_set_queue((struct wl_proxy *)ws, queue);
+        s->frame = wl_surface_frame(ws);
+        wl_proxy_wrapper_destroy(ws);
+        wl_callback_add_listener(s->frame, &frame_listener, &s->frame);
+    }
+    wl_surface_attach(s->win->surface, s->buf[ready], 0, 0);
+    wl_surface_damage(s->win->surface, 0, 0, INT32_MAX, INT32_MAX);
+    wl_surface_commit(s->win->surface);
+    wl_display_flush(wl_dpy);
+    s->win->attached_width = s->w;
+    s->win->attached_height = s->h;
+}
+
+/* A swap hands the helper a frame and shows the one the swap before handed
+ * it: the copy into a gralloc buffer runs behind a fence meanwhile, which
+ * took Quake HD from 64 to 103 fps on the BraX3. A title that stops swapping
+ * would never show its last frame (KalemSoft, NDrive and Blades of Fury
+ * stayed black): FLUSH_AFTER seconds after a swap that left one, this thread
+ * asks the helper for it and shows it. Longer than a frame of any title that
+ * keeps drawing, so it never takes the copy's time from one. */
+#define FLUSH_AFTER 0.1
+
+static void present_pending(struct surface *s)
+{
+    int slot = s->pending;
+    hwgl_lock();
+    hwgl_begin(HWGL_OP_E_PRESENT_PENDING);
+    hwgl_put32(s->id);
+    hwgl_end();
+    hwgl_call();
+    uint32_t ready = hwgl_get32();
+    hwgl_unlock();
+    s->pending = -1;
+    if (ready == (uint32_t)slot && s->buf[ready] && !no_commit)
+        commit_frame(s, ready);
+}
+
+static void *flusher(void *arg)
+{
+    (void)arg;
+    pthread_mutex_lock(&surf_mtx);
+    for (;;) {
+        double t = now(), next = 0;
+        for (struct surface *s = windows; s; s = s->next_win) {
+            if (s->pending < 0)
+                continue;
+            double due = s->swapped_at + FLUSH_AFTER;
+            if (due <= t)
+                present_pending(s);
+            else if (!next || due < next)
+                next = due;
+        }
+        if (next) {
+            struct timespec ts;
+            ts.tv_sec = (time_t)next;
+            ts.tv_nsec = (long)((next - (double)ts.tv_sec) * 1e9);
+            pthread_cond_timedwait(&flush_cv, &surf_mtx, &ts);
+        } else {
+            pthread_cond_wait(&flush_cv, &surf_mtx);
+        }
+    }
+    return NULL;
+}
+
+/* Under surf_mtx. The thread takes no signal: the title's go to its own. */
+static void start_flusher(void)
+{
+    static int started;
+    if (started)
+        return;
+    started = 1;
+    pthread_condattr_t ca;
+    pthread_condattr_init(&ca);
+    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+    pthread_cond_init(&flush_cv, &ca);
+    pthread_condattr_destroy(&ca);
+    sigset_t all, old;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    pthread_attr_t ta;
+    pthread_attr_init(&ta);
+    pthread_attr_setdetachstate(&ta, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&ta, 64 * 1024);
+    pthread_t t;
+    if (pthread_create(&t, &ta, flusher, NULL))
+        logf_("no thread to show a title's last frame with: it is shown at the next swap");
+    pthread_attr_destroy(&ta);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+}
+
+/* Under surf_mtx. */
+static EGLBoolean swap_window(struct surface *s)
 {
     static long frames;
     static double t0;
-    if (!dpy_ok(d))
-        return EGL_FALSE;
-    struct surface *s = surf;
-    if (!s)
-        return fail(EGL_BAD_SURFACE);
-    if (!s->window)
-        return EGL_TRUE;
-
     static double t_wait, t_call, t_last, t_frame;
-    static int no_commit = -1;
     if (no_commit < 0) {
         const char *e = getenv("PDK_HWGL_NOCOMMIT");
         no_commit = e && *e == '1';
@@ -1955,6 +2229,7 @@ EXPORT EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface surf)
         if (wl_display_dispatch_queue(wl_dpy, queue) < 0)
             return fail(EGL_BAD_NATIVE_WINDOW);
     }
+    reap_old(s, 0);
 
     double tb = debug() ? now() : 0;
     hwgl_lock();
@@ -1970,6 +2245,11 @@ EXPORT EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface surf)
         return fail(EGL_BAD_SURFACE);
     /* The helper may hand back the frame before this one (gpu_present). */
     s->pending = ready == (uint32_t)slot ? -1 : slot;
+    if (s->pending >= 0) {
+        s->swapped_at = now();
+        start_flusher();
+        pthread_cond_signal(&flush_cv);
+    }
     if (debug()) {
         double tc = now();
         t_wait += tb - ta;
@@ -1982,26 +2262,27 @@ EXPORT EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface surf)
         return EGL_TRUE;
 
     if (ready < SLOTS) {
-        s->busy[ready] = 1;
-        if (swap_interval > 0 && !s->frame) {
-            struct wl_surface *ws = wl_proxy_create_wrapper(s->win->surface);
-            wl_proxy_set_queue((struct wl_proxy *)ws, queue);
-            s->frame = wl_surface_frame(ws);
-            wl_proxy_wrapper_destroy(ws);
-            wl_callback_add_listener(s->frame, &frame_listener, &s->frame);
-        }
-        wl_surface_attach(s->win->surface, s->buf[ready], 0, 0);
-        wl_surface_damage(s->win->surface, 0, 0, INT32_MAX, INT32_MAX);
+        commit_frame(s, ready);
+    } else {
+        /* Nothing to show yet: the frame before was flushed, so this one waits
+         * in the helper. A commit all the same, of the frame on screen: titles
+         * that wait for the display after a swap (the Glu titles' SDL asks for
+         * a frame callback) were held until the flush, 100 ms each frame, and
+         * once a frame had been flushed every later one was (Dragon, Family
+         * Guy: 8.5 fps for 21). The next swap shows this frame, and the
+         * pipeline is full again. */
         wl_surface_commit(s->win->surface);
         wl_display_flush(wl_dpy);
-        s->win->attached_width = s->w;
-        s->win->attached_height = s->h;
     }
 
     /* The title resized its window: the next frame is drawn at the new size. */
     if (s->win->width > 0 && s->win->height > 0 &&
         (s->win->width != s->w || s->win->height != s->h)) {
-        drop_buffers(s);
+        /* This swap's frame first: a title that draws nothing more until
+         * it is touched (Snes9x) showed nothing at all. */
+        if (s->pending >= 0)
+            present_pending(s);
+        retire_buffers(s);
         s->w = s->win->width;
         s->h = s->win->height;
         hwgl_lock();
@@ -2030,6 +2311,21 @@ EXPORT EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface surf)
         }
     }
     return EGL_TRUE;
+}
+
+EXPORT EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface surf)
+{
+    if (!dpy_ok(d))
+        return EGL_FALSE;
+    struct surface *s = surf;
+    if (!s)
+        return fail(EGL_BAD_SURFACE);
+    if (!s->window)
+        return EGL_TRUE;
+    pthread_mutex_lock(&surf_mtx);
+    EGLBoolean ok = swap_window(s);
+    pthread_mutex_unlock(&surf_mtx);
+    return ok;
 }
 
 EXPORT EGLBoolean eglSwapBuffersWithDamageKHR(EGLDisplay d, EGLSurface s, const EGLint *r, EGLint n)

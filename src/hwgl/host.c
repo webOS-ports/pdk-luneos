@@ -75,10 +75,31 @@ static int cur_api;
 
 int hwgl_host_api(void) { return cur_api; }
 
+/* Whether a GL name carries an extension's suffix (glDrawTexiOES), as against
+ * a core one (glBindFramebuffer). */
+static int ext_name(const char *name)
+{
+    static const char *const sfx[] = { "OES", "EXT", "KHR", "IMG", "ARB", "AMD", "APPLE",
+                                       "ARM", "NV", "QCOM", "ANGLE", "INTEL", "MESA", "ANDROID" };
+    size_t n = strlen(name);
+    for (size_t i = 0; i < sizeof sfx / sizeof *sfx; i++) {
+        size_t k = strlen(sfx[i]);
+        if (n > k && !strcmp(name + n - k, sfx[i]))
+            return 1;
+    }
+    return 0;
+}
+
 void *hwgl_host_proc_api(const char *name, int api)
 {
     void *first = api ? lib_gles2 : lib_gles1, *second = api ? lib_gles1 : lib_gles2;
     void *p = first ? dlsym(first, name) : NULL;
+    /* A core function GLES 1 lacks (a GLES 2 one) is none under a GLES 1
+     * context: through libhybris eglGetProcAddress and libGLESv2 give one
+     * that jumps through the GLES 1 driver's empty slot for it. Mesa ignores
+     * such a call, and so does the decoder when it has no function. */
+    if (!p && !api && lib_gles1 && !ext_name(name))
+        return NULL;
     if (!p && p_eglGetProcAddress)
         p = (void *)p_eglGetProcAddress(name);
     if (!p && second)
@@ -88,18 +109,18 @@ void *hwgl_host_proc_api(const char *name, int api)
     return p;
 }
 
-void *hwgl_host_proc(const char *name)
+/* A call the system GL has no function for, under the current context's API:
+ * nothing is done, as Mesa does, and outputs read zero. Said once a name. */
+void hwgl_host_missing(const char *name)
 {
-    void *p = NULL;
-    if (lib_gles2)
-        p = dlsym(lib_gles2, name);
-    if (!p && lib_gles1)
-        p = dlsym(lib_gles1, name);
-    if (!p && p_eglGetProcAddress)
-        p = (void *)p_eglGetProcAddress(name);
-    if (!p)
-        logf_("no %s in the system GL", name);
-    return p;
+    static const char *said[64];
+    static unsigned nsaid;
+    for (unsigned i = 0; i < nsaid; i++)
+        if (said[i] == name)
+            return;
+    if (nsaid < 64)
+        said[nsaid++] = name;
+    logf_("%s under a GLES %d context: the system GL has none, ignored", name, cur_api ? 2 : 1);
 }
 
 #define E(name) static __typeof__(name) *p_##name
@@ -409,20 +430,38 @@ static uint32_t cfg_id(EGLConfig c)
 
 static EGLConfig cfg_of(uint32_t id) { return id && id <= (uint32_t)ncfgs ? cfgs[id - 1] : NULL; }
 
+/* Ids go round, 1 to MAXOBJ - 1, rather than starting from the lowest free
+ * one: an EGL handle a title freed does not come back for the next object.
+ * Code that keeps something per context took a new context with the old
+ * one's id for the old one: the frame shims bound the frame of a context
+ * destroyed a moment before (PCSX ReARMed), as a driver's pointers, which do
+ * not come back so soon, never let them. */
+static uint32_t next_id(uint32_t *last, int (*used)(uint32_t))
+{
+    for (uint32_t k = 1; k < MAXOBJ; k++) {
+        uint32_t i = (*last + k - 1) % (MAXOBJ - 1) + 1;
+        if (!used(i)) {
+            *last = i;
+            return i;
+        }
+    }
+    return 0;
+}
+
+static int surf_used(uint32_t i) { return surfs[i].s != NULL; }
+static int ctx_used(uint32_t i) { return ctxs[i] != NULL; }
+static int image_used(uint32_t i) { return images[i] != NULL; }
+
 static uint32_t new_slot(int surf)
 {
-    for (uint32_t i = 1; i < MAXOBJ; i++)
-        if (surf ? !surfs[i].s : !ctxs[i])
-            return i;
-    return 0;
+    static uint32_t last_surf, last_ctx;
+    return surf ? next_id(&last_surf, surf_used) : next_id(&last_ctx, ctx_used);
 }
 
 static uint32_t new_image(void)
 {
-    for (uint32_t i = 1; i < MAXOBJ; i++)
-        if (!images[i])
-            return i;
-    return 0;
+    static uint32_t last;
+    return next_id(&last, image_used);
 }
 
 static void reply_configs(EGLBoolean ok, EGLConfig *list, EGLint n, uint32_t max)
@@ -896,15 +935,15 @@ static void op_array(struct hwgl_rd *r)
     if (!init) {
         init = 1;
         gl_procs();
-        vp = hwgl_host_proc("glVertexPointer");
-        cp = hwgl_host_proc("glColorPointer");
-        np = hwgl_host_proc("glNormalPointer");
-        tp = hwgl_host_proc("glTexCoordPointer");
-        pp = dlsym(lib_gles1, "glPointSizePointerOES");
-        mp = dlsym(lib_gles1, "glMatrixIndexPointerOES");
-        wp = dlsym(lib_gles1, "glWeightPointerOES");
-        ap = hwgl_host_proc("glVertexAttribPointer");
-        cat = hwgl_host_proc("glClientActiveTexture");
+        vp = hwgl_host_proc_api("glVertexPointer", 0);
+        cp = hwgl_host_proc_api("glColorPointer", 0);
+        np = hwgl_host_proc_api("glNormalPointer", 0);
+        tp = hwgl_host_proc_api("glTexCoordPointer", 0);
+        pp = lib_gles1 ? dlsym(lib_gles1, "glPointSizePointerOES") : NULL;
+        mp = lib_gles1 ? dlsym(lib_gles1, "glMatrixIndexPointerOES") : NULL;
+        wp = lib_gles1 ? dlsym(lib_gles1, "glWeightPointerOES") : NULL;
+        ap = hwgl_host_proc_api("glVertexAttribPointer", 1);
+        cat = hwgl_host_proc_api("glClientActiveTexture", 0);
     }
     if (!bbs[cur_api])
         bbs[cur_api] = hwgl_host_proc_api("glBindBuffer", cur_api);
@@ -954,6 +993,13 @@ static void op_array(struct hwgl_rd *r)
     }
     if (r->bad)
         return;
+    /* GLES 1 has only the fixed-function arrays and GLES 2 only generic
+     * attributes: the other kind under a context is ignored, as Mesa does,
+     * rather than called through libhybris's empty slot for it. */
+    if ((kind == HWGL_A_ATTRIB) != (cur_api == 1)) {
+        hwgl_host_missing(kind == HWGL_A_ATTRIB ? "glVertexAttribPointer" : "glVertexPointer and the like");
+        return;
+    }
     GLint was_buf = 0;
     p_glGetIntegerv(0x8894, &was_buf);     /* ARRAY_BUFFER_BINDING */
     if ((GLuint)was_buf != buffer && bb)
@@ -965,11 +1011,11 @@ static void op_array(struct hwgl_rd *r)
     case HWGL_A_TEXCOORD: {
         GLint was = 0x84C0;
         p_glGetIntegerv(0x84E1, &was);     /* CLIENT_ACTIVE_TEXTURE */
-        if ((GLuint)was != 0x84C0 + index)
+        if ((GLuint)was != 0x84C0 + index && cat)
             cat(0x84C0 + index);
         if (tp)
             tp(size, type, stride, ptr);
-        if ((GLuint)was != 0x84C0 + index)
+        if ((GLuint)was != 0x84C0 + index && cat)
             cat((GLenum)was);
         break;
     }
@@ -1265,6 +1311,23 @@ static int dispatch(uint32_t op, struct hwgl_rd *r)
         reply_simple(ready > -2, ready >= 0 ? (uint32_t)ready : HWGL_NULL, 1);
         return 0;
     }
+    case HWGL_OP_E_PRESENT_PENDING: {
+        uint32_t id = hwgl_rd32(r);
+        if (r->bad)
+            return hwgl_host_fail(r, "present pending");
+        struct surf *s = id && id < MAXOBJ && surfs[id].s ? &surfs[id] : NULL;
+        uint32_t ready = HWGL_NULL;
+        if (s && s->fence) {
+            G.wait_sync(dpy, s->fence, 0, EGL_FOREVER_KHR);
+            G.destroy_sync(dpy, s->fence);
+            s->fence = NULL;
+            ready = (uint32_t)s->fence_slot;
+        }
+        hwgl_reply_begin(r);
+        hwgl_reply32(r, ready);
+        hwgl_reply_end(r);
+        return 0;
+    }
     case HWGL_OP_G_GET_STRING: {
         GLenum name = hwgl_rd32(r);
         gl_procs();
@@ -1314,10 +1377,10 @@ static int dispatch(uint32_t op, struct hwgl_rd *r)
     case HWGL_OP_G_SHADER_SOURCE: {
         static void (*ss)(GLuint, GLsizei, const GLchar *const *, const GLint *);
         if (!ss)
-            ss = hwgl_host_proc("glShaderSource");
+            ss = hwgl_host_proc_api("glShaderSource", 1);
         GLuint shader = hwgl_rd32(r);
         uint32_t count = hwgl_rd32(r);
-        if (count > 1024 || !ss)
+        if (count > 1024)
             return hwgl_host_fail(r, "glShaderSource");
         const GLchar **src = calloc(count + 1, sizeof *src);
         GLint *len = calloc(count + 1, sizeof *len);
@@ -1331,8 +1394,10 @@ static int dispatch(uint32_t op, struct hwgl_rd *r)
             src[i] = hwgl_rd_blob(r, &n);
             len[i] = (GLint)n;
         }
-        if (!r->bad)
+        if (!r->bad && ss && cur_api == 1)
             ss(shader, (GLsizei)count, src, len);
+        else if (!r->bad)
+            hwgl_host_missing("glShaderSource");
         free(src);
         free(len);
         return r->bad ? hwgl_host_fail(r, "glShaderSource") : 0;
@@ -1424,6 +1489,8 @@ static const char *op_name(uint32_t op)
         "eglCreateWindowSurface", "(window resize)", "eglDestroySurface", "eglMakeCurrent",
         "eglSwapBuffers", "glGetString", "(client array)", "glDrawElements (client indices)",
         "glShaderSource", "(gralloc buffers)", "glDrawElements (index buffer)",
+        "(context switch)", "eglCreateImageKHR", "eglDestroyImageKHR",
+        "glEGLImageTarget*OES", "eglBindTexImage", "(pending frame)",
     };
     if (op && op < HWGL_OP_GEN_COUNT)
         return hwgl_gen_op_names[op];

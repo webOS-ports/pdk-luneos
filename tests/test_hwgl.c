@@ -11,6 +11,7 @@
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,10 @@ GL_APICALL void GL_APIENTRY glVertexPointer(GLint, GLenum, GLsizei, const void *
 GL_APICALL void GL_APIENTRY glColorPointer(GLint, GLenum, GLsizei, const void *);
 GL_APICALL void GL_APIENTRY glMatrixMode(GLenum);
 GL_APICALL void GL_APIENTRY glLoadIdentity(void);
+GL_APICALL void GL_APIENTRY glClipPlanef(GLenum, const GLfloat *);
+GL_APICALL void GL_APIENTRY glGetClipPlanef(GLenum, GLfloat *);
+#define GL_CLIP_PLANE0 0x3000
+#define GL_CLIP_PLANE3 0x3003
 
 static int s_fail;
 #define CHECK(name, cond)                                                       \
@@ -793,22 +798,138 @@ static void test_bind_tex(void)
     eglDestroySurface(s_dpy, main_surf);
 }
 
+// What only a GLES 1 context may do, and what it may not: a new context's
+// handle is not the one just freed (a title that kept the old one would
+// draw into the new); glGetString answers for its own API, not for the
+// context before; a GLES 2 function in it is ignored, where through
+// libhybris it jumped to address 0; a clip plane past the driver's (Mali has
+// one; PDK_HWGL_CLIP_PLANES=1, set in main, makes Mesa's six one) is off,
+// and a call on it raises nothing (Monopoly took the error for a failed font).
+static void test_gles1_rules(void)
+{
+    EGLSurface s2;
+    EGLContext c2 = make_context(2, &s2);
+    CHECK("GLES 2 context before the GLES 1 one", c2 != EGL_NO_CONTEXT);
+    if (c2 == EGL_NO_CONTEXT)
+        return;
+    char v2[128];
+    snprintf(v2, sizeof v2, "%s", (const char *)glGetString(GL_VERSION));
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    CHECK("which is destroyed", eglDestroyContext(s_dpy, c2) && eglDestroySurface(s_dpy, s2));
+
+    EGLSurface s1;
+    EGLContext c1 = make_context(1, &s1);
+    CHECK("GLES 1 context after it", c1 != EGL_NO_CONTEXT);
+    if (c1 == EGL_NO_CONTEXT)
+        return;
+    CHECK("its handle is not the destroyed context's", c1 != c2);
+    const char *v1 = (const char *)glGetString(GL_VERSION);
+    CHECK("glGetString(GL_VERSION) is the GLES 1 one, not the GLES 2 context's",
+          v1 && strncmp(v1, "OpenGL ES-C", 11) == 0 && strcmp(v1, v2) != 0);
+
+    while (glGetError() != GL_NO_ERROR) { }
+    const char *src = "void main() {}";
+    glShaderSource(1, 1, &src, NULL);
+    glUseProgram(0);
+    CHECK("GLES 2 functions in a GLES 1 context: ignored, no error", glGetError() == GL_NO_ERROR);
+    glViewport(0, 0, W, H);
+    clear(0, 1, 0);
+    uint8_t p[4];
+    px(32, 32, p);
+    CHECK("and the context still draws", near(p, 0, 255, 0));
+
+    glEnable(GL_CLIP_PLANE0);
+    CHECK("clip plane 0, which the driver has, is enabled", glIsEnabled(GL_CLIP_PLANE0) == GL_TRUE);
+    glDisable(GL_CLIP_PLANE0);
+    CHECK("and disabled", glIsEnabled(GL_CLIP_PLANE0) == GL_FALSE);
+    while (glGetError() != GL_NO_ERROR) { }
+    glEnable(GL_CLIP_PLANE3);
+    const GLfloat eq[4] = { 1, 2, 3, 4 };
+    glClipPlanef(GL_CLIP_PLANE3, eq);
+    GLfloat got[4] = { 9, 9, 9, 9 };
+    glGetClipPlanef(GL_CLIP_PLANE3, got);
+    const GLboolean on = glIsEnabled(GL_CLIP_PLANE3);
+    CHECK("a plane past the driver's: off, its equation 0, and no error",
+          on == GL_FALSE && got[0] == 0 && got[1] == 0 && got[2] == 0 && got[3] == 0 &&
+          glGetError() == GL_NO_ERROR);
+
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    CHECK("GLES 1 context destroyed", eglDestroyContext(s_dpy, c1) && eglDestroySurface(s_dpy, s1));
+}
+
+// glGetVertexAttrib*v: GL_CURRENT_VERTEX_ATTRIB fills four values, any other
+// name one, and nothing past them (a check of ours wrote 16 bytes into one
+// GLint and Temple Run 2 lost a saved register).
+static void test_vertex_attrib_sizes(void)
+{
+    EGLSurface surf;
+    EGLContext ctx = make_context(2, &surf);
+    CHECK("GLES 2 context for vertex attribute queries", ctx != EGL_NO_CONTEXT);
+    if (ctx == EGL_NO_CONTEXT)
+        return;
+    glVertexAttrib4f(3, 1, 2, 3, 4);
+    GLfloat f[8];
+    GLint iv[8];
+    for (int i = 0; i < 8; i++) {
+        f[i] = 99;
+        iv[i] = 99;
+    }
+    glGetVertexAttribfv(3, GL_CURRENT_VERTEX_ATTRIB, f);
+    glGetVertexAttribiv(3, GL_CURRENT_VERTEX_ATTRIB, iv);
+    CHECK("GL_CURRENT_VERTEX_ATTRIB: four floats, nothing after",
+          f[0] == 1 && f[1] == 2 && f[2] == 3 && f[3] == 4 && f[4] == 99 && f[7] == 99);
+    CHECK("GL_CURRENT_VERTEX_ATTRIB: four ints, nothing after",
+          iv[0] == 1 && iv[1] == 2 && iv[2] == 3 && iv[3] == 4 && iv[4] == 99 && iv[7] == 99);
+    for (int i = 0; i < 8; i++)
+        iv[i] = 99;
+    glGetVertexAttribiv(3, GL_VERTEX_ATTRIB_ARRAY_SIZE, iv);
+    CHECK("GL_VERTEX_ATTRIB_ARRAY_SIZE: one int, nothing after", iv[0] == 4 && iv[1] == 99 && iv[3] == 99);
+    // one the helper answers (the guest keeps no state for it): its one
+    // value, whatever the driver says, and nothing after
+    glGetVertexAttribiv(3, 0x88FE, iv);                 // GL_VERTEX_ATTRIB_ARRAY_DIVISOR
+    while (glGetError() != GL_NO_ERROR) { }
+    CHECK("a name the helper answers: one int, nothing after", iv[1] == 99 && iv[2] == 99 && iv[3] == 99);
+    eglMakeCurrent(s_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    CHECK("its context destroyed", eglDestroyContext(s_dpy, ctx) && eglDestroySurface(s_dpy, surf));
+}
+
+static void on_sigill(int sig)
+{
+    (void)sig;
+}
+
 int main(int argc, char **argv)
 {
+    // PDK_HWGL_DEBUG starts libhwgl's crash reporter with the helper. It must
+    // leave a handler the title (or libvfpvec) has set alone, and take only
+    // signals nobody handles: here SIGILL is the test's, SIGBUS the default.
+    setenv("PDK_HWGL_DEBUG", "1", 1);
+    setenv("PDK_HWGL_CLIP_PLANES", "1", 1);
+    signal(SIGILL, on_sigill);
+    signal(SIGBUS, SIG_DFL);
     const int gles1 = !(argc > 1 && !strcmp(argv[1], "--no-gles1"));
     s_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLint major = 0, minor = 0;
     CHECK("eglInitialize through the helper", s_dpy != EGL_NO_DISPLAY && eglInitialize(s_dpy, &major, &minor));
     CHECK("EGL 1.4 or later", major > 1 || (major == 1 && minor >= 4));
     test_gles2();
+    struct sigaction ill, bus;
+    sigaction(SIGILL, NULL, &ill);
+    sigaction(SIGBUS, NULL, &bus);
+    CHECK("the crash reporter left the SIGILL handler that was there",
+          !(ill.sa_flags & SA_SIGINFO) && ill.sa_handler == on_sigill);
+    CHECK("and took SIGBUS, which had none", (bus.sa_flags & SA_SIGINFO) && bus.sa_sigaction != NULL);
+    test_vertex_attrib_sizes();
     test_mapbuffer();
     test_handover();      // before test_threads: that one is for good
     test_threads();
     test_destroy_current();
     test_image();
     test_bind_tex();
-    if (gles1)
+    if (gles1) {
         test_gles1();
+        test_gles1_rules();
+    }
     else
         printf("SKIP GLES 1: --no-gles1\n");
     CHECK("eglTerminate", eglTerminate(s_dpy));

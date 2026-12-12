@@ -320,7 +320,9 @@ esac
 case "${APPDIR%/}" in
 */com.magq.koreader)
     [ -f "$SYSROOT/usr/lib/libcxxarmel.so" ] && \
-        PDK_PRELOAD="$SYSROOT/usr/lib/libcxxarmel.so${PDK_PRELOAD:+:$PDK_PRELOAD}" ;;
+        PDK_PRELOAD="$SYSROOT/usr/lib/libcxxarmel.so${PDK_PRELOAD:+:$PDK_PRELOAD}"
+    # and its path leaves hwgl's libraries out: see PDK_HWGL_PRELOAD below
+    export PDK_HWGL_PRELOAD="${PDK_HWGL_PRELOAD:-1}" ;;
 esac
 # apkenv titles: Android games, each packaged for the TouchPad with an apkenv
 # of its own (http://thp.io/2012/apkenv/) as the main binary and the game under
@@ -494,15 +496,33 @@ case "$NATIVE_OK" in
                  "$SYSROOT/usr/lib/pulseaudio"; do
             [ -d "$d" ] && SYSLIBS="$SYSLIBS:$d"
         done
-        [ -n "$APKENV" ] && [ -d "$SYSROOT/usr/lib/glfwd" ] && SYSLIBS="$SYSROOT/usr/lib/glfwd:$SYSLIBS"
         # PDK_HWGL=1: EGL and GLES from usr/lib/hwgl, which hand every call to
         # pdk-hwgl, a helper built for the device itself (aarch64, or armhf)
         # that makes it on the GPU through the system's own driver (src/hwgl).
         # Experimental, so opt-in.
+        # PDK_HWGL_PRELOAD=1 preloads them as well, libhwgl first (the
+        # stand-ins need it), for titles that start their game from a launcher
+        # that sets a path of its own: KOReader's webos-launcher runs luajit
+        # with LD_LIBRARY_PATH its libs folder alone, and luajit then took
+        # Mesa's from the loader's own path. LD_PRELOAD comes through. Only
+        # for those: a preload comes before every library a title needs, and
+        # the GL shims (libGLES_CM, libgles2frame) find GL with
+        # dlsym(RTLD_NEXT), which then missed libhwgl: Blades of Fury and the
+        # other Gameloft and Glu titles lost their frame and drew at 8 fps.
+        HWGL_PRELOAD=
         if [ "$PDK_HWGL" = 1 ] && [ -d "$SYSROOT/usr/lib/hwgl" ] && [ -x "$PDK/pdk-hwgl" ]; then
             SYSLIBS="$SYSROOT/usr/lib/hwgl:$SYSLIBS"
             export PDK_HWGL_HELPER="${PDK_HWGL_HELPER:-$PDK/pdk-hwgl}"
+            [ "$PDK_HWGL_PRELOAD" = 1 ] && for f in libhwgl.so libEGL.so.1 libGLESv2.so.2 libGLESv1_CM.so.1; do
+                [ -f "$SYSROOT/usr/lib/hwgl/$f" ] && \
+                    HWGL_PRELOAD="$HWGL_PRELOAD${HWGL_PRELOAD:+:}$SYSROOT/usr/lib/hwgl/$f"
+            done
         fi
+        # In front of hwgl's too: glfwd's libraries need the frame's wrappers
+        # and then libGLESv2.so.2 and libGLESv1_CM.so.1, which are hwgl's
+        # stand-ins when it is on. Behind them, apkenv's dlsym found hwgl's
+        # functions, and Temple Run 2 drew to the window under an empty frame.
+        [ -n "$APKENV" ] && [ -d "$SYSROOT/usr/lib/glfwd" ] && SYSLIBS="$SYSROOT/usr/lib/glfwd:$SYSLIBS"
         export LD_LIBRARY_PATH="$SYSLIBS:$APPDIR:$APPDIR/$BINDIR"
         # Same story for Mesa: its DRI driver directory and glvnd's EGL vendor
         # directory are compiled in as absolute paths, so natively they resolve
@@ -536,6 +556,7 @@ case "$NATIVE_OK" in
         # it does nothing.
         [ -f "$SYSROOT/usr/lib/libtitlefix.so" ] && \
             PRELOAD="$PRELOAD${PRELOAD:+:}$SYSROOT/usr/lib/libtitlefix.so"
+        PRELOAD="$PRELOAD${PRELOAD:+${HWGL_PRELOAD:+:}}$HWGL_PRELOAD"
         PRELOAD="$PRELOAD${PRELOAD:+${PDK_PRELOAD:+:}}$PDK_PRELOAD"
         [ -n "$PRELOAD" ] && export LD_PRELOAD="$PRELOAD"
         # Exec the game itself where its own interpreter, /lib/ld-linux.so.3,

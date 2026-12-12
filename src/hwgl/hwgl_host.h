@@ -17,12 +17,13 @@ void hwgl_reply32(struct hwgl_rd *r, uint32_t v);
 void hwgl_reply_blob(struct hwgl_rd *r, const void *p, size_t n);
 void hwgl_reply_outs(struct hwgl_rd *r);
 void hwgl_reply_end(struct hwgl_rd *r);
-void *hwgl_host_proc(const char *name);
 /* The current context's API, 0 for GLES 1 and 1 for GLES 2: a name both
  * define must come from that API's library. Through libhybris, the GLES 2
  * library's entry point under a GLES 1 context jumps through an empty slot. */
 int hwgl_host_api(void);
 extern const char *const hwgl_gen_op_names[];
 void *hwgl_host_proc_api(const char *name, int api);
+/* The decoder found no function for a call: it does nothing (logged once). */
+void hwgl_host_missing(const char *name);
 int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r);
 #endif

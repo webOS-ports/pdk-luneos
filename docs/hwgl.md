@@ -36,12 +36,16 @@ much as the current one: the device was slower, not hwgl.
 
 On the Q25 these reach their title screen or play under hwgl: Fish,
 N.O.V.A. 2, Atlantis Sky Patrol HD, Chained, Grave Defense HD, Supersonic HD
-and Cut the Rope (apkenv, about 380 fps). Temple Run 2 and Tiny Death Star
-(Unity, through apkenv) crash in apkenv's ES2 present, with or without the
-per-thread contexts: Unity binds texture, renderbuffer and framebuffer
-0xfffffffe without generating them, after which Mali's `glGen*` hand out
-0xffffffff, a name apkenv does not expect. Mesa hands out the lowest free
-name instead, so llvmpipe is spared.
+and Cut the Rope (apkenv, about 380 fps).
+
+Temple Run 2 (Unity, through apkenv) first crashed in apkenv's ES2 present.
+Three things of ours: a debugging check in `glGetVertexAttribiv` wrote four
+values into the title's one `GLint`; the frame shims bind their texture as
+0xfffffffe, after which Mali's `glGen*` hand out 0xffffffff, which apkenv
+takes for none (the shims now take that name from Mali themselves, so a
+title's names start over from 1); and apkenv found GL by `dlsym` on hwgl's
+`libGLESv2.so` rather than the frame's (`pdk-run` puts `glfwd` in front of
+hwgl's libraries). It now reaches its title screen at about 60 fps.
 
 Not tried: any armhf device, and the TouchPad.
 
@@ -74,13 +78,34 @@ title (armel)                                   pdk-hwgl (device arch)
   libraries). libhybris cannot be `dlopen`ed (static TLS), so the helper is
   linked against libEGL and libGLES and takes every function by name, from
   the library of the context's GLES version. Through libhybris a GLES 2
-  function called under a GLES 1 context jumps to an empty slot.
+  function called under a GLES 1 context jumps to an empty slot, so such a
+  call is ignored and logged once, as Mesa ignores it. `glGetString` is
+  answered per context version (a GLES 1 context after a GLES 2 one got the
+  GLES 3.2 strings before).
+- **Handles**: contexts, surfaces and images are numbered round 1 to 255
+  rather than taking the lowest free number, so a title that kept a handle
+  it destroyed does not reach the next context made (PCSX ReARMed's GLES 1
+  context was found by the frame shims as the GLES 2 one before it).
+- **Clip planes**: GLES 1 drivers have at least one user clip plane; Mali
+  has one, Mesa six. A plane past the driver's is reported off,
+  and calls on it do nothing and raise nothing: Monopoly asked about six,
+  the error stood until its own `glGetError` after a texture upload, and it
+  took its font for failed.
 - **Windows** are pbuffers in the helper. At the first swap the helper makes
   four gralloc buffers (`eglHybrisCreateNativeBuffer`), sends their handles
   and fds, and the title wraps each in a `wl_buffer` through the compositor's
   `android_wlegl`. Each swap blits the pbuffer into a free one, on the GPU,
   behind a fence, and the title commits the one the previous swap finished:
-  frames are one swap late. Where `android_wlegl` is missing, frames are read
+  frames are one swap late. A title that stops swapping (a menu drawn once,
+  a loading screen) would keep its last frame unshown, so a thread of
+  libhwgl's presents a frame still pending 0.1 s after its swap
+  (`HWGL_OP_E_PRESENT_PENDING`: the helper waits for its fence). A swap
+  that then has no frame ready still commits the surface, since titles whose
+  SDL waits for a frame callback after each swap would otherwise wait for the
+  flush every frame (8.5 fps in place of 21). When the
+  window changes size the pending frame is presented first, and buffers the
+  compositor still holds are kept until it releases them, so the surface is
+  never left without one. Where `android_wlegl` is missing, frames are read
   back into shared memory for `wl_shm` instead, at llvmpipe's speed.
 - **Threads**: EGL's current context is per thread, and titles that load
   textures on a thread of their own (apkenv's Android games) or render on one
@@ -117,7 +142,14 @@ helper yet. Then:
 PDK_HWGL=1 /opt/pdk/pdk-run <app dir> <binary>
 ```
 
-or `PDK_HWGL=1` in the app's `pdk.env`.
+or `PDK_HWGL=1` in the app's `pdk.env`. `pdk-run` puts `usr/lib/hwgl` first
+in the library path. With `PDK_HWGL_PRELOAD=1` (set for KOReader) it also
+preloads libhwgl and the stand-ins, for titles started by a launcher of
+their own that sets its own path (KOReader's `webos-launcher` gives luajit
+only its `libs` folder, and luajit took Mesa's EGL from the loader's default
+path). Not for others: a preload comes before the GL shims, which find GL
+with `dlsym(RTLD_NEXT)` and then miss libhwgl. For apkenv titles `usr/lib/glfwd` comes
+in front of hwgl's libraries.
 
 `make test-hwgl` runs `tests/test_hwgl.c` (a GL program linked against a
 host build of libhwgl, drawing through the helper on the host's Mesa with no
@@ -125,6 +157,11 @@ display, and reading the pixels back) and `tests/test_hwgl_wire.c` (messages
 libhwgl would never send, each of which must stop the helper rather than
 crash it). Distribution Mesa builds lack GLES 1, so that part runs only with
 `YOCTO_X86=<tmp>/sysroots-components/corei7-64`, whose Mesa has it.
+
+What the host tests cannot reach is the window path (a compositor and
+`android_wlegl`): the flush of a pending frame and buffers kept across a
+resize were checked on the BraX3 with Blades of Fury, NDrive, Snes9x and
+ScummVM.
 
 `tests/test_hwgl.c` also runs on a device, against its own GPU: build it for
 armel against `$(OUT)/hwgl/libhwgl.so` and start it with the sysroot's
@@ -140,9 +177,11 @@ armel against `$(OUT)/hwgl/libhwgl.so` and start it with the sysroot's
 | `PDK_HWGL_SWAP_INTERVAL=n` | in place of the title's own `eglSwapInterval`: above 0, each swap waits for the compositor's frame callback (the display's rate); 0 does not wait |
 | `PDK_HWGL_SHM=1` | frames through `wl_shm`, not gralloc |
 | `PDK_HWGL_EGL_PLATFORM` | `EGL_PLATFORM` for the helper (default `null`; `surfaceless` for Mesa) |
-| `PDK_HWGL_DEBUG=1` | log contexts, surfaces, frame timing; name the library and offset of a crash |
+| `PDK_HWGL_DEBUG=1` | log contexts, surfaces, frame timing; name the library and offset of a crash (for `SIGSEGV`, `SIGBUS` and `SIGILL` only where nothing handles them yet: libvfpvec's `SIGILL` emulation must keep its own) |
 | `PDK_HWGL_CHECK=1` | the helper calls `glGetError` after every call and logs shader and link failures |
 | `PDK_HWGL_TRACE=n`, `PDK_HWGL_TRACE_FROM=m` | log n calls from call m, with their first words |
+| `PDK_HWGL_PRELOAD=1` | preload libhwgl and the stand-ins too (pdk-run; set for KOReader) |
+| `PDK_HWGL_CLIP_PLANES=n` | take the driver to have n GLES 1 clip planes (the tests make Mesa's six Mali's one) |
 
 ## Limits
 

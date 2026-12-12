@@ -15,8 +15,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glActiveTexture", api);
         fn_t fn = fns[api];
         GLenum a_texture = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glActiveTexture");
-        fn(a_texture);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glActiveTexture");
+        if (fn) fn(a_texture);
+        else hwgl_host_missing("glActiveTexture");
         return 0;
     }
     case HWGL_OP_glAlphaFunc: {
@@ -27,8 +28,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_func = (GLenum)hwgl_rd32(r);
         GLfloat a_ref = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glAlphaFunc");
-        fn(a_func, a_ref);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glAlphaFunc");
+        if (fn) fn(a_func, a_ref);
+        else hwgl_host_missing("glAlphaFunc");
         return 0;
     }
     case HWGL_OP_glAlphaFuncx: {
@@ -39,8 +41,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_func = (GLenum)hwgl_rd32(r);
         GLfixed a_ref = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glAlphaFuncx");
-        fn(a_func, a_ref);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glAlphaFuncx");
+        if (fn) fn(a_func, a_ref);
+        else hwgl_host_missing("glAlphaFuncx");
         return 0;
     }
     case HWGL_OP_glAttachShader: {
@@ -51,8 +54,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
         GLuint a_shader = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glAttachShader");
-        fn(a_program, a_shader);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glAttachShader");
+        if (fn) fn(a_program, a_shader);
+        else hwgl_host_missing("glAttachShader");
         return 0;
     }
     case HWGL_OP_glBindAttribLocation: {
@@ -64,8 +68,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLuint a_program = (GLuint)hwgl_rd32(r);
         GLuint a_index = (GLuint)hwgl_rd32(r);
         const void *a_name = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBindAttribLocation");
-        fn(a_program, a_index, a_name);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBindAttribLocation");
+        if (fn) fn(a_program, a_index, a_name);
+        else hwgl_host_missing("glBindAttribLocation");
         return 0;
     }
     case HWGL_OP_glBindBuffer: {
@@ -76,8 +81,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLuint a_buffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBindBuffer");
-        fn(a_target, a_buffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBindBuffer");
+        if (fn) fn(a_target, a_buffer);
+        else hwgl_host_missing("glBindBuffer");
         return 0;
     }
     case HWGL_OP_glBindFramebuffer: {
@@ -88,8 +94,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLuint a_framebuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBindFramebuffer");
-        fn(a_target, a_framebuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBindFramebuffer");
+        if (fn) fn(a_target, a_framebuffer);
+        else hwgl_host_missing("glBindFramebuffer");
         return 0;
     }
     case HWGL_OP_glBindFramebufferOES: {
@@ -100,8 +107,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLuint a_framebuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBindFramebufferOES");
-        fn(a_target, a_framebuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBindFramebufferOES");
+        if (fn) fn(a_target, a_framebuffer);
+        else hwgl_host_missing("glBindFramebufferOES");
         return 0;
     }
     case HWGL_OP_glBindRenderbuffer: {
@@ -112,8 +120,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLuint a_renderbuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBindRenderbuffer");
-        fn(a_target, a_renderbuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBindRenderbuffer");
+        if (fn) fn(a_target, a_renderbuffer);
+        else hwgl_host_missing("glBindRenderbuffer");
         return 0;
     }
     case HWGL_OP_glBindRenderbufferOES: {
@@ -124,8 +133,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLuint a_renderbuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBindRenderbufferOES");
-        fn(a_target, a_renderbuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBindRenderbufferOES");
+        if (fn) fn(a_target, a_renderbuffer);
+        else hwgl_host_missing("glBindRenderbufferOES");
         return 0;
     }
     case HWGL_OP_glBindTexture: {
@@ -136,8 +146,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLuint a_texture = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBindTexture");
-        fn(a_target, a_texture);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBindTexture");
+        if (fn) fn(a_target, a_texture);
+        else hwgl_host_missing("glBindTexture");
         return 0;
     }
     case HWGL_OP_glBlendColor: {
@@ -150,8 +161,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_green = hwgl_rdf(r);
         GLfloat a_blue = hwgl_rdf(r);
         GLfloat a_alpha = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBlendColor");
-        fn(a_red, a_green, a_blue, a_alpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBlendColor");
+        if (fn) fn(a_red, a_green, a_blue, a_alpha);
+        else hwgl_host_missing("glBlendColor");
         return 0;
     }
     case HWGL_OP_glBlendEquation: {
@@ -161,8 +173,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glBlendEquation", api);
         fn_t fn = fns[api];
         GLenum a_mode = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBlendEquation");
-        fn(a_mode);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBlendEquation");
+        if (fn) fn(a_mode);
+        else hwgl_host_missing("glBlendEquation");
         return 0;
     }
     case HWGL_OP_glBlendEquationSeparate: {
@@ -173,8 +186,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_modeRGB = (GLenum)hwgl_rd32(r);
         GLenum a_modeAlpha = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBlendEquationSeparate");
-        fn(a_modeRGB, a_modeAlpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBlendEquationSeparate");
+        if (fn) fn(a_modeRGB, a_modeAlpha);
+        else hwgl_host_missing("glBlendEquationSeparate");
         return 0;
     }
     case HWGL_OP_glBlendFunc: {
@@ -185,8 +199,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_sfactor = (GLenum)hwgl_rd32(r);
         GLenum a_dfactor = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBlendFunc");
-        fn(a_sfactor, a_dfactor);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBlendFunc");
+        if (fn) fn(a_sfactor, a_dfactor);
+        else hwgl_host_missing("glBlendFunc");
         return 0;
     }
     case HWGL_OP_glBlendFuncSeparate: {
@@ -199,8 +214,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_dfactorRGB = (GLenum)hwgl_rd32(r);
         GLenum a_sfactorAlpha = (GLenum)hwgl_rd32(r);
         GLenum a_dfactorAlpha = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBlendFuncSeparate");
-        fn(a_sfactorRGB, a_dfactorRGB, a_sfactorAlpha, a_dfactorAlpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBlendFuncSeparate");
+        if (fn) fn(a_sfactorRGB, a_dfactorRGB, a_sfactorAlpha, a_dfactorAlpha);
+        else hwgl_host_missing("glBlendFuncSeparate");
         return 0;
     }
     case HWGL_OP_glBufferData: {
@@ -213,8 +229,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizeiptr a_size = (GLsizeiptr)(int32_t)hwgl_rd32(r);
         const void *a_data = hwgl_rd_blob(r, NULL);
         GLenum a_usage = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBufferData");
-        fn(a_target, a_size, a_data, a_usage);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBufferData");
+        if (fn) fn(a_target, a_size, a_data, a_usage);
+        else hwgl_host_missing("glBufferData");
         return 0;
     }
     case HWGL_OP_glBufferSubData: {
@@ -227,8 +244,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLintptr a_offset = (GLintptr)(int32_t)hwgl_rd32(r);
         GLsizeiptr a_size = (GLsizeiptr)(int32_t)hwgl_rd32(r);
         const void *a_data = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glBufferSubData");
-        fn(a_target, a_offset, a_size, a_data);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glBufferSubData");
+        if (fn) fn(a_target, a_offset, a_size, a_data);
+        else hwgl_host_missing("glBufferSubData");
         return 0;
     }
     case HWGL_OP_glCheckFramebufferStatus: {
@@ -238,8 +256,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glCheckFramebufferStatus", api);
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCheckFramebufferStatus");
-        uint32_t ret = (uint32_t)fn(a_target);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCheckFramebufferStatus");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_target);
+        else hwgl_host_missing("glCheckFramebufferStatus");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -253,8 +273,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glCheckFramebufferStatusOES", api);
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCheckFramebufferStatusOES");
-        uint32_t ret = (uint32_t)fn(a_target);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCheckFramebufferStatusOES");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_target);
+        else hwgl_host_missing("glCheckFramebufferStatusOES");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -268,8 +290,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glClear", api);
         fn_t fn = fns[api];
         GLbitfield a_mask = (GLbitfield)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClear");
-        fn(a_mask);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClear");
+        if (fn) fn(a_mask);
+        else hwgl_host_missing("glClear");
         return 0;
     }
     case HWGL_OP_glClearColor: {
@@ -282,8 +305,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_green = hwgl_rdf(r);
         GLfloat a_blue = hwgl_rdf(r);
         GLfloat a_alpha = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClearColor");
-        fn(a_red, a_green, a_blue, a_alpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClearColor");
+        if (fn) fn(a_red, a_green, a_blue, a_alpha);
+        else hwgl_host_missing("glClearColor");
         return 0;
     }
     case HWGL_OP_glClearColorx: {
@@ -296,8 +320,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_green = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_blue = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_alpha = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClearColorx");
-        fn(a_red, a_green, a_blue, a_alpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClearColorx");
+        if (fn) fn(a_red, a_green, a_blue, a_alpha);
+        else hwgl_host_missing("glClearColorx");
         return 0;
     }
     case HWGL_OP_glClearDepthf: {
@@ -307,8 +332,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glClearDepthf", api);
         fn_t fn = fns[api];
         GLfloat a_d = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClearDepthf");
-        fn(a_d);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClearDepthf");
+        if (fn) fn(a_d);
+        else hwgl_host_missing("glClearDepthf");
         return 0;
     }
     case HWGL_OP_glClearDepthx: {
@@ -318,8 +344,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glClearDepthx", api);
         fn_t fn = fns[api];
         GLfixed a_depth = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClearDepthx");
-        fn(a_depth);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClearDepthx");
+        if (fn) fn(a_depth);
+        else hwgl_host_missing("glClearDepthx");
         return 0;
     }
     case HWGL_OP_glClearStencil: {
@@ -329,8 +356,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glClearStencil", api);
         fn_t fn = fns[api];
         GLint a_s = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClearStencil");
-        fn(a_s);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClearStencil");
+        if (fn) fn(a_s);
+        else hwgl_host_missing("glClearStencil");
         return 0;
     }
     case HWGL_OP_glClientActiveTexture: {
@@ -340,8 +368,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glClientActiveTexture", api);
         fn_t fn = fns[api];
         GLenum a_texture = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClientActiveTexture");
-        fn(a_texture);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClientActiveTexture");
+        if (fn) fn(a_texture);
+        else hwgl_host_missing("glClientActiveTexture");
         return 0;
     }
     case HWGL_OP_glClipPlanef: {
@@ -352,8 +381,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_p = (GLenum)hwgl_rd32(r);
         const void *a_eqn = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClipPlanef");
-        fn(a_p, a_eqn);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClipPlanef");
+        if (fn) fn(a_p, a_eqn);
+        else hwgl_host_missing("glClipPlanef");
         return 0;
     }
     case HWGL_OP_glClipPlanex: {
@@ -364,8 +394,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_plane = (GLenum)hwgl_rd32(r);
         const void *a_equation = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glClipPlanex");
-        fn(a_plane, a_equation);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glClipPlanex");
+        if (fn) fn(a_plane, a_equation);
+        else hwgl_host_missing("glClipPlanex");
         return 0;
     }
     case HWGL_OP_glColor4f: {
@@ -378,8 +409,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_green = hwgl_rdf(r);
         GLfloat a_blue = hwgl_rdf(r);
         GLfloat a_alpha = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glColor4f");
-        fn(a_red, a_green, a_blue, a_alpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glColor4f");
+        if (fn) fn(a_red, a_green, a_blue, a_alpha);
+        else hwgl_host_missing("glColor4f");
         return 0;
     }
     case HWGL_OP_glColor4ub: {
@@ -392,8 +424,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLubyte a_green = (GLubyte)hwgl_rd32(r);
         GLubyte a_blue = (GLubyte)hwgl_rd32(r);
         GLubyte a_alpha = (GLubyte)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glColor4ub");
-        fn(a_red, a_green, a_blue, a_alpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glColor4ub");
+        if (fn) fn(a_red, a_green, a_blue, a_alpha);
+        else hwgl_host_missing("glColor4ub");
         return 0;
     }
     case HWGL_OP_glColor4x: {
@@ -406,8 +439,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_green = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_blue = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_alpha = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glColor4x");
-        fn(a_red, a_green, a_blue, a_alpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glColor4x");
+        if (fn) fn(a_red, a_green, a_blue, a_alpha);
+        else hwgl_host_missing("glColor4x");
         return 0;
     }
     case HWGL_OP_glColorMask: {
@@ -420,8 +454,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLboolean a_green = (GLboolean)hwgl_rd32(r);
         GLboolean a_blue = (GLboolean)hwgl_rd32(r);
         GLboolean a_alpha = (GLboolean)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glColorMask");
-        fn(a_red, a_green, a_blue, a_alpha);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glColorMask");
+        if (fn) fn(a_red, a_green, a_blue, a_alpha);
+        else hwgl_host_missing("glColorMask");
         return 0;
     }
     case HWGL_OP_glCompileShader: {
@@ -431,8 +466,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glCompileShader", api);
         fn_t fn = fns[api];
         GLuint a_shader = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCompileShader");
-        fn(a_shader);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCompileShader");
+        if (fn) fn(a_shader);
+        else hwgl_host_missing("glCompileShader");
         return 0;
     }
     case HWGL_OP_glCompressedTexImage2D: {
@@ -449,8 +485,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_border = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_imageSize = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_data = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCompressedTexImage2D");
-        fn(a_target, a_level, a_internalformat, a_width, a_height, a_border, a_imageSize, a_data);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCompressedTexImage2D");
+        if (fn) fn(a_target, a_level, a_internalformat, a_width, a_height, a_border, a_imageSize, a_data);
+        else hwgl_host_missing("glCompressedTexImage2D");
         return 0;
     }
     case HWGL_OP_glCompressedTexSubImage2D: {
@@ -468,8 +505,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_format = (GLenum)hwgl_rd32(r);
         GLsizei a_imageSize = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_data = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCompressedTexSubImage2D");
-        fn(a_target, a_level, a_xoffset, a_yoffset, a_width, a_height, a_format, a_imageSize, a_data);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCompressedTexSubImage2D");
+        if (fn) fn(a_target, a_level, a_xoffset, a_yoffset, a_width, a_height, a_format, a_imageSize, a_data);
+        else hwgl_host_missing("glCompressedTexSubImage2D");
         return 0;
     }
     case HWGL_OP_glCopyTexImage2D: {
@@ -486,8 +524,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizei a_width = (GLsizei)(int32_t)hwgl_rd32(r);
         GLsizei a_height = (GLsizei)(int32_t)hwgl_rd32(r);
         GLint a_border = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCopyTexImage2D");
-        fn(a_target, a_level, a_internalformat, a_x, a_y, a_width, a_height, a_border);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCopyTexImage2D");
+        if (fn) fn(a_target, a_level, a_internalformat, a_x, a_y, a_width, a_height, a_border);
+        else hwgl_host_missing("glCopyTexImage2D");
         return 0;
     }
     case HWGL_OP_glCopyTexSubImage2D: {
@@ -504,8 +543,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_y = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_width = (GLsizei)(int32_t)hwgl_rd32(r);
         GLsizei a_height = (GLsizei)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCopyTexSubImage2D");
-        fn(a_target, a_level, a_xoffset, a_yoffset, a_x, a_y, a_width, a_height);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCopyTexSubImage2D");
+        if (fn) fn(a_target, a_level, a_xoffset, a_yoffset, a_x, a_y, a_width, a_height);
+        else hwgl_host_missing("glCopyTexSubImage2D");
         return 0;
     }
     case HWGL_OP_glCreateProgram: {
@@ -514,8 +554,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         int api = hwgl_host_api();
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glCreateProgram", api);
         fn_t fn = fns[api];
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCreateProgram");
-        uint32_t ret = (uint32_t)fn();
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCreateProgram");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn();
+        else hwgl_host_missing("glCreateProgram");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -529,8 +571,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glCreateShader", api);
         fn_t fn = fns[api];
         GLenum a_type = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCreateShader");
-        uint32_t ret = (uint32_t)fn(a_type);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCreateShader");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_type);
+        else hwgl_host_missing("glCreateShader");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -544,8 +588,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glCullFace", api);
         fn_t fn = fns[api];
         GLenum a_mode = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCullFace");
-        fn(a_mode);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCullFace");
+        if (fn) fn(a_mode);
+        else hwgl_host_missing("glCullFace");
         return 0;
     }
     case HWGL_OP_glCurrentPaletteMatrixOES: {
@@ -555,8 +600,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glCurrentPaletteMatrixOES", api);
         fn_t fn = fns[api];
         GLuint a_matrixpaletteindex = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glCurrentPaletteMatrixOES");
-        fn(a_matrixpaletteindex);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glCurrentPaletteMatrixOES");
+        if (fn) fn(a_matrixpaletteindex);
+        else hwgl_host_missing("glCurrentPaletteMatrixOES");
         return 0;
     }
     case HWGL_OP_glDeleteBuffers: {
@@ -567,8 +613,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_buffers = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDeleteBuffers");
-        fn(a_n, a_buffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDeleteBuffers");
+        if (fn) fn(a_n, a_buffers);
+        else hwgl_host_missing("glDeleteBuffers");
         return 0;
     }
     case HWGL_OP_glDeleteFramebuffers: {
@@ -579,8 +626,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_framebuffers = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDeleteFramebuffers");
-        fn(a_n, a_framebuffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDeleteFramebuffers");
+        if (fn) fn(a_n, a_framebuffers);
+        else hwgl_host_missing("glDeleteFramebuffers");
         return 0;
     }
     case HWGL_OP_glDeleteFramebuffersOES: {
@@ -591,8 +639,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_framebuffers = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDeleteFramebuffersOES");
-        fn(a_n, a_framebuffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDeleteFramebuffersOES");
+        if (fn) fn(a_n, a_framebuffers);
+        else hwgl_host_missing("glDeleteFramebuffersOES");
         return 0;
     }
     case HWGL_OP_glDeleteProgram: {
@@ -602,8 +651,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glDeleteProgram", api);
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDeleteProgram");
-        fn(a_program);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDeleteProgram");
+        if (fn) fn(a_program);
+        else hwgl_host_missing("glDeleteProgram");
         return 0;
     }
     case HWGL_OP_glDeleteRenderbuffers: {
@@ -614,8 +664,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_renderbuffers = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDeleteRenderbuffers");
-        fn(a_n, a_renderbuffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDeleteRenderbuffers");
+        if (fn) fn(a_n, a_renderbuffers);
+        else hwgl_host_missing("glDeleteRenderbuffers");
         return 0;
     }
     case HWGL_OP_glDeleteRenderbuffersOES: {
@@ -626,8 +677,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_renderbuffers = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDeleteRenderbuffersOES");
-        fn(a_n, a_renderbuffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDeleteRenderbuffersOES");
+        if (fn) fn(a_n, a_renderbuffers);
+        else hwgl_host_missing("glDeleteRenderbuffersOES");
         return 0;
     }
     case HWGL_OP_glDeleteShader: {
@@ -637,8 +689,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glDeleteShader", api);
         fn_t fn = fns[api];
         GLuint a_shader = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDeleteShader");
-        fn(a_shader);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDeleteShader");
+        if (fn) fn(a_shader);
+        else hwgl_host_missing("glDeleteShader");
         return 0;
     }
     case HWGL_OP_glDeleteTextures: {
@@ -649,8 +702,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_textures = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDeleteTextures");
-        fn(a_n, a_textures);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDeleteTextures");
+        if (fn) fn(a_n, a_textures);
+        else hwgl_host_missing("glDeleteTextures");
         return 0;
     }
     case HWGL_OP_glDepthFunc: {
@@ -660,8 +714,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glDepthFunc", api);
         fn_t fn = fns[api];
         GLenum a_func = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDepthFunc");
-        fn(a_func);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDepthFunc");
+        if (fn) fn(a_func);
+        else hwgl_host_missing("glDepthFunc");
         return 0;
     }
     case HWGL_OP_glDepthMask: {
@@ -671,8 +726,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glDepthMask", api);
         fn_t fn = fns[api];
         GLboolean a_flag = (GLboolean)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDepthMask");
-        fn(a_flag);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDepthMask");
+        if (fn) fn(a_flag);
+        else hwgl_host_missing("glDepthMask");
         return 0;
     }
     case HWGL_OP_glDepthRangef: {
@@ -683,8 +739,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLfloat a_n = hwgl_rdf(r);
         GLfloat a_f = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDepthRangef");
-        fn(a_n, a_f);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDepthRangef");
+        if (fn) fn(a_n, a_f);
+        else hwgl_host_missing("glDepthRangef");
         return 0;
     }
     case HWGL_OP_glDepthRangex: {
@@ -695,8 +752,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLfixed a_n = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_f = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDepthRangex");
-        fn(a_n, a_f);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDepthRangex");
+        if (fn) fn(a_n, a_f);
+        else hwgl_host_missing("glDepthRangex");
         return 0;
     }
     case HWGL_OP_glDetachShader: {
@@ -707,8 +765,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
         GLuint a_shader = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDetachShader");
-        fn(a_program, a_shader);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDetachShader");
+        if (fn) fn(a_program, a_shader);
+        else hwgl_host_missing("glDetachShader");
         return 0;
     }
     case HWGL_OP_glDisable: {
@@ -718,8 +777,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glDisable", api);
         fn_t fn = fns[api];
         GLenum a_cap = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDisable");
-        fn(a_cap);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDisable");
+        if (fn) fn(a_cap);
+        else hwgl_host_missing("glDisable");
         return 0;
     }
     case HWGL_OP_glDisableClientState: {
@@ -729,8 +789,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glDisableClientState", api);
         fn_t fn = fns[api];
         GLenum a_array = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDisableClientState");
-        fn(a_array);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDisableClientState");
+        if (fn) fn(a_array);
+        else hwgl_host_missing("glDisableClientState");
         return 0;
     }
     case HWGL_OP_glDisableVertexAttribArray: {
@@ -740,8 +801,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glDisableVertexAttribArray", api);
         fn_t fn = fns[api];
         GLuint a_index = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDisableVertexAttribArray");
-        fn(a_index);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDisableVertexAttribArray");
+        if (fn) fn(a_index);
+        else hwgl_host_missing("glDisableVertexAttribArray");
         return 0;
     }
     case HWGL_OP_glDrawArrays: {
@@ -753,8 +815,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_mode = (GLenum)hwgl_rd32(r);
         GLint a_first = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDrawArrays");
-        fn(a_mode, a_first, a_count);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDrawArrays");
+        if (fn) fn(a_mode, a_first, a_count);
+        else hwgl_host_missing("glDrawArrays");
         return 0;
     }
     case HWGL_OP_glDrawTexiOES: {
@@ -768,8 +831,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_z = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_width = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_height = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDrawTexiOES");
-        fn(a_x, a_y, a_z, a_width, a_height);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDrawTexiOES");
+        if (fn) fn(a_x, a_y, a_z, a_width, a_height);
+        else hwgl_host_missing("glDrawTexiOES");
         return 0;
     }
     case HWGL_OP_glDrawTexxvOES: {
@@ -779,8 +843,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glDrawTexxvOES", api);
         fn_t fn = fns[api];
         const void *a_coords = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glDrawTexxvOES");
-        fn(a_coords);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glDrawTexxvOES");
+        if (fn) fn(a_coords);
+        else hwgl_host_missing("glDrawTexxvOES");
         return 0;
     }
     case HWGL_OP_glEnable: {
@@ -790,8 +855,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glEnable", api);
         fn_t fn = fns[api];
         GLenum a_cap = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glEnable");
-        fn(a_cap);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glEnable");
+        if (fn) fn(a_cap);
+        else hwgl_host_missing("glEnable");
         return 0;
     }
     case HWGL_OP_glEnableClientState: {
@@ -801,8 +867,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glEnableClientState", api);
         fn_t fn = fns[api];
         GLenum a_array = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glEnableClientState");
-        fn(a_array);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glEnableClientState");
+        if (fn) fn(a_array);
+        else hwgl_host_missing("glEnableClientState");
         return 0;
     }
     case HWGL_OP_glEnableVertexAttribArray: {
@@ -812,8 +879,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glEnableVertexAttribArray", api);
         fn_t fn = fns[api];
         GLuint a_index = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glEnableVertexAttribArray");
-        fn(a_index);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glEnableVertexAttribArray");
+        if (fn) fn(a_index);
+        else hwgl_host_missing("glEnableVertexAttribArray");
         return 0;
     }
     case HWGL_OP_glFinish: {
@@ -822,8 +890,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         int api = hwgl_host_api();
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glFinish", api);
         fn_t fn = fns[api];
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFinish");
-        fn();
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFinish");
+        if (fn) fn();
+        else hwgl_host_missing("glFinish");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -835,8 +904,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         int api = hwgl_host_api();
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glFlush", api);
         fn_t fn = fns[api];
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFlush");
-        fn();
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFlush");
+        if (fn) fn();
+        else hwgl_host_missing("glFlush");
         return 0;
     }
     case HWGL_OP_glFogf: {
@@ -847,8 +917,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfloat a_param = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFogf");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFogf");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glFogf");
         return 0;
     }
     case HWGL_OP_glFogfv: {
@@ -859,8 +930,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFogfv");
-        fn(a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFogfv");
+        if (fn) fn(a_pname, a_params);
+        else hwgl_host_missing("glFogfv");
         return 0;
     }
     case HWGL_OP_glFogx: {
@@ -871,8 +943,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfixed a_param = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFogx");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFogx");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glFogx");
         return 0;
     }
     case HWGL_OP_glFogxv: {
@@ -883,8 +956,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_param = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFogxv");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFogxv");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glFogxv");
         return 0;
     }
     case HWGL_OP_glFramebufferRenderbuffer: {
@@ -897,8 +971,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_attachment = (GLenum)hwgl_rd32(r);
         GLenum a_renderbuffertarget = (GLenum)hwgl_rd32(r);
         GLuint a_renderbuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFramebufferRenderbuffer");
-        fn(a_target, a_attachment, a_renderbuffertarget, a_renderbuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFramebufferRenderbuffer");
+        if (fn) fn(a_target, a_attachment, a_renderbuffertarget, a_renderbuffer);
+        else hwgl_host_missing("glFramebufferRenderbuffer");
         return 0;
     }
     case HWGL_OP_glFramebufferRenderbufferOES: {
@@ -911,8 +986,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_attachment = (GLenum)hwgl_rd32(r);
         GLenum a_renderbuffertarget = (GLenum)hwgl_rd32(r);
         GLuint a_renderbuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFramebufferRenderbufferOES");
-        fn(a_target, a_attachment, a_renderbuffertarget, a_renderbuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFramebufferRenderbufferOES");
+        if (fn) fn(a_target, a_attachment, a_renderbuffertarget, a_renderbuffer);
+        else hwgl_host_missing("glFramebufferRenderbufferOES");
         return 0;
     }
     case HWGL_OP_glFramebufferTexture2D: {
@@ -926,8 +1002,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_textarget = (GLenum)hwgl_rd32(r);
         GLuint a_texture = (GLuint)hwgl_rd32(r);
         GLint a_level = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFramebufferTexture2D");
-        fn(a_target, a_attachment, a_textarget, a_texture, a_level);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFramebufferTexture2D");
+        if (fn) fn(a_target, a_attachment, a_textarget, a_texture, a_level);
+        else hwgl_host_missing("glFramebufferTexture2D");
         return 0;
     }
     case HWGL_OP_glFramebufferTexture2DOES: {
@@ -941,8 +1018,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_textarget = (GLenum)hwgl_rd32(r);
         GLuint a_texture = (GLuint)hwgl_rd32(r);
         GLint a_level = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFramebufferTexture2DOES");
-        fn(a_target, a_attachment, a_textarget, a_texture, a_level);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFramebufferTexture2DOES");
+        if (fn) fn(a_target, a_attachment, a_textarget, a_texture, a_level);
+        else hwgl_host_missing("glFramebufferTexture2DOES");
         return 0;
     }
     case HWGL_OP_glFrontFace: {
@@ -952,8 +1030,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glFrontFace", api);
         fn_t fn = fns[api];
         GLenum a_mode = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFrontFace");
-        fn(a_mode);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFrontFace");
+        if (fn) fn(a_mode);
+        else hwgl_host_missing("glFrontFace");
         return 0;
     }
     case HWGL_OP_glFrustumf: {
@@ -968,8 +1047,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_t = hwgl_rdf(r);
         GLfloat a_n = hwgl_rdf(r);
         GLfloat a_f = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFrustumf");
-        fn(a_l, a_r, a_b, a_t, a_n, a_f);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFrustumf");
+        if (fn) fn(a_l, a_r, a_b, a_t, a_n, a_f);
+        else hwgl_host_missing("glFrustumf");
         return 0;
     }
     case HWGL_OP_glFrustumx: {
@@ -984,8 +1064,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_t = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_n = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_f = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glFrustumx");
-        fn(a_l, a_r, a_b, a_t, a_n, a_f);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glFrustumx");
+        if (fn) fn(a_l, a_r, a_b, a_t, a_n, a_f);
+        else hwgl_host_missing("glFrustumx");
         return 0;
     }
     case HWGL_OP_glGenBuffers: {
@@ -996,8 +1077,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_buffers = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGenBuffers");
-        fn(a_n, a_buffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGenBuffers");
+        if (fn) fn(a_n, a_buffers);
+        else hwgl_host_missing("glGenBuffers");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1011,8 +1093,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_framebuffers = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGenFramebuffers");
-        fn(a_n, a_framebuffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGenFramebuffers");
+        if (fn) fn(a_n, a_framebuffers);
+        else hwgl_host_missing("glGenFramebuffers");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1026,8 +1109,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_framebuffers = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGenFramebuffersOES");
-        fn(a_n, a_framebuffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGenFramebuffersOES");
+        if (fn) fn(a_n, a_framebuffers);
+        else hwgl_host_missing("glGenFramebuffersOES");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1041,8 +1125,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_renderbuffers = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGenRenderbuffers");
-        fn(a_n, a_renderbuffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGenRenderbuffers");
+        if (fn) fn(a_n, a_renderbuffers);
+        else hwgl_host_missing("glGenRenderbuffers");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1056,8 +1141,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_renderbuffers = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGenRenderbuffersOES");
-        fn(a_n, a_renderbuffers);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGenRenderbuffersOES");
+        if (fn) fn(a_n, a_renderbuffers);
+        else hwgl_host_missing("glGenRenderbuffersOES");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1071,8 +1157,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLsizei a_n = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_textures = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGenTextures");
-        fn(a_n, a_textures);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGenTextures");
+        if (fn) fn(a_n, a_textures);
+        else hwgl_host_missing("glGenTextures");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1085,8 +1172,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glGenerateMipmap", api);
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGenerateMipmap");
-        fn(a_target);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGenerateMipmap");
+        if (fn) fn(a_target);
+        else hwgl_host_missing("glGenerateMipmap");
         return 0;
     }
     case HWGL_OP_glGenerateMipmapOES: {
@@ -1096,8 +1184,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glGenerateMipmapOES", api);
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGenerateMipmapOES");
-        fn(a_target);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGenerateMipmapOES");
+        if (fn) fn(a_target);
+        else hwgl_host_missing("glGenerateMipmapOES");
         return 0;
     }
     case HWGL_OP_glGetActiveAttrib: {
@@ -1113,8 +1202,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         void *a_size = hwgl_rd_out(r);
         void *a_type = hwgl_rd_out(r);
         void *a_name = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetActiveAttrib");
-        fn(a_program, a_index, a_bufSize, a_length, a_size, a_type, a_name);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetActiveAttrib");
+        if (fn) fn(a_program, a_index, a_bufSize, a_length, a_size, a_type, a_name);
+        else hwgl_host_missing("glGetActiveAttrib");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1133,8 +1223,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         void *a_size = hwgl_rd_out(r);
         void *a_type = hwgl_rd_out(r);
         void *a_name = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetActiveUniform");
-        fn(a_program, a_index, a_bufSize, a_length, a_size, a_type, a_name);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetActiveUniform");
+        if (fn) fn(a_program, a_index, a_bufSize, a_length, a_size, a_type, a_name);
+        else hwgl_host_missing("glGetActiveUniform");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1150,8 +1241,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizei a_maxCount = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_count = hwgl_rd_out(r);
         void *a_shaders = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetAttachedShaders");
-        fn(a_program, a_maxCount, a_count, a_shaders);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetAttachedShaders");
+        if (fn) fn(a_program, a_maxCount, a_count, a_shaders);
+        else hwgl_host_missing("glGetAttachedShaders");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1165,8 +1257,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
         const void *a_name = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetAttribLocation");
-        uint32_t ret = (uint32_t)fn(a_program, a_name);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetAttribLocation");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_program, a_name);
+        else hwgl_host_missing("glGetAttribLocation");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1181,8 +1275,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_data = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetBooleanv");
-        fn(a_pname, a_data);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetBooleanv");
+        if (fn) fn(a_pname, a_data);
+        else hwgl_host_missing("glGetBooleanv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1197,8 +1292,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetBufferParameteriv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetBufferParameteriv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetBufferParameteriv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1212,8 +1308,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_plane = (GLenum)hwgl_rd32(r);
         void *a_equation = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetClipPlanef");
-        fn(a_plane, a_equation);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetClipPlanef");
+        if (fn) fn(a_plane, a_equation);
+        else hwgl_host_missing("glGetClipPlanef");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1227,8 +1324,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_plane = (GLenum)hwgl_rd32(r);
         void *a_equation = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetClipPlanex");
-        fn(a_plane, a_equation);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetClipPlanex");
+        if (fn) fn(a_plane, a_equation);
+        else hwgl_host_missing("glGetClipPlanex");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1240,8 +1338,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         int api = hwgl_host_api();
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glGetError", api);
         fn_t fn = fns[api];
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetError");
-        uint32_t ret = (uint32_t)fn();
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetError");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn();
+        else hwgl_host_missing("glGetError");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1256,8 +1356,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetFixedv");
-        fn(a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetFixedv");
+        if (fn) fn(a_pname, a_params);
+        else hwgl_host_missing("glGetFixedv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1271,8 +1372,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_data = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetFloatv");
-        fn(a_pname, a_data);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetFloatv");
+        if (fn) fn(a_pname, a_data);
+        else hwgl_host_missing("glGetFloatv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1288,8 +1390,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_attachment = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetFramebufferAttachmentParameteriv");
-        fn(a_target, a_attachment, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetFramebufferAttachmentParameteriv");
+        if (fn) fn(a_target, a_attachment, a_pname, a_params);
+        else hwgl_host_missing("glGetFramebufferAttachmentParameteriv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1305,8 +1408,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_attachment = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetFramebufferAttachmentParameterivOES");
-        fn(a_target, a_attachment, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetFramebufferAttachmentParameterivOES");
+        if (fn) fn(a_target, a_attachment, a_pname, a_params);
+        else hwgl_host_missing("glGetFramebufferAttachmentParameterivOES");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1320,8 +1424,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_data = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetIntegerv");
-        fn(a_pname, a_data);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetIntegerv");
+        if (fn) fn(a_pname, a_data);
+        else hwgl_host_missing("glGetIntegerv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1336,8 +1441,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_light = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetLightfv");
-        fn(a_light, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetLightfv");
+        if (fn) fn(a_light, a_pname, a_params);
+        else hwgl_host_missing("glGetLightfv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1352,8 +1458,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_light = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetLightxv");
-        fn(a_light, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetLightxv");
+        if (fn) fn(a_light, a_pname, a_params);
+        else hwgl_host_missing("glGetLightxv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1368,8 +1475,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_face = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetMaterialfv");
-        fn(a_face, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetMaterialfv");
+        if (fn) fn(a_face, a_pname, a_params);
+        else hwgl_host_missing("glGetMaterialfv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1384,8 +1492,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_face = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetMaterialxv");
-        fn(a_face, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetMaterialxv");
+        if (fn) fn(a_face, a_pname, a_params);
+        else hwgl_host_missing("glGetMaterialxv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1401,8 +1510,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizei a_bufSize = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_length = hwgl_rd_out(r);
         void *a_infoLog = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetProgramInfoLog");
-        fn(a_program, a_bufSize, a_length, a_infoLog);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetProgramInfoLog");
+        if (fn) fn(a_program, a_bufSize, a_length, a_infoLog);
+        else hwgl_host_missing("glGetProgramInfoLog");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1417,8 +1527,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLuint a_program = (GLuint)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetProgramiv");
-        fn(a_program, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetProgramiv");
+        if (fn) fn(a_program, a_pname, a_params);
+        else hwgl_host_missing("glGetProgramiv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1433,8 +1544,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetRenderbufferParameteriv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetRenderbufferParameteriv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetRenderbufferParameteriv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1449,8 +1561,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetRenderbufferParameterivOES");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetRenderbufferParameterivOES");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetRenderbufferParameterivOES");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1466,8 +1579,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizei a_bufSize = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_length = hwgl_rd_out(r);
         void *a_infoLog = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetShaderInfoLog");
-        fn(a_shader, a_bufSize, a_length, a_infoLog);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetShaderInfoLog");
+        if (fn) fn(a_shader, a_bufSize, a_length, a_infoLog);
+        else hwgl_host_missing("glGetShaderInfoLog");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1483,8 +1597,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_precisiontype = (GLenum)hwgl_rd32(r);
         void *a_range = hwgl_rd_out(r);
         void *a_precision = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetShaderPrecisionFormat");
-        fn(a_shadertype, a_precisiontype, a_range, a_precision);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetShaderPrecisionFormat");
+        if (fn) fn(a_shadertype, a_precisiontype, a_range, a_precision);
+        else hwgl_host_missing("glGetShaderPrecisionFormat");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1500,8 +1615,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizei a_bufSize = (GLsizei)(int32_t)hwgl_rd32(r);
         void *a_length = hwgl_rd_out(r);
         void *a_source = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetShaderSource");
-        fn(a_shader, a_bufSize, a_length, a_source);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetShaderSource");
+        if (fn) fn(a_shader, a_bufSize, a_length, a_source);
+        else hwgl_host_missing("glGetShaderSource");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1516,8 +1632,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLuint a_shader = (GLuint)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetShaderiv");
-        fn(a_shader, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetShaderiv");
+        if (fn) fn(a_shader, a_pname, a_params);
+        else hwgl_host_missing("glGetShaderiv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1532,8 +1649,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetTexEnvfv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetTexEnvfv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetTexEnvfv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1548,8 +1666,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetTexEnviv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetTexEnviv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetTexEnviv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1564,8 +1683,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetTexEnvxv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetTexEnvxv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetTexEnvxv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1580,8 +1700,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetTexParameterfv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetTexParameterfv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetTexParameterfv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1596,8 +1717,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetTexParameteriv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetTexParameteriv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetTexParameteriv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1612,8 +1734,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetTexParameterxv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetTexParameterxv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glGetTexParameterxv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1627,8 +1750,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
         const void *a_name = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetUniformLocation");
-        uint32_t ret = (uint32_t)fn(a_program, a_name);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetUniformLocation");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_program, a_name);
+        else hwgl_host_missing("glGetUniformLocation");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1644,8 +1769,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLuint a_program = (GLuint)hwgl_rd32(r);
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetUniformfv");
-        fn(a_program, a_location, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetUniformfv");
+        if (fn) fn(a_program, a_location, a_params);
+        else hwgl_host_missing("glGetUniformfv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1660,8 +1786,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLuint a_program = (GLuint)hwgl_rd32(r);
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetUniformiv");
-        fn(a_program, a_location, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetUniformiv");
+        if (fn) fn(a_program, a_location, a_params);
+        else hwgl_host_missing("glGetUniformiv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1676,8 +1803,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLuint a_index = (GLuint)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetVertexAttribfv");
-        fn(a_index, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetVertexAttribfv");
+        if (fn) fn(a_index, a_pname, a_params);
+        else hwgl_host_missing("glGetVertexAttribfv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1692,8 +1820,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLuint a_index = (GLuint)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         void *a_params = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glGetVertexAttribiv");
-        fn(a_index, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glGetVertexAttribiv");
+        if (fn) fn(a_index, a_pname, a_params);
+        else hwgl_host_missing("glGetVertexAttribiv");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -1707,8 +1836,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_mode = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glHint");
-        fn(a_target, a_mode);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glHint");
+        if (fn) fn(a_target, a_mode);
+        else hwgl_host_missing("glHint");
         return 0;
     }
     case HWGL_OP_glIsBuffer: {
@@ -1718,8 +1848,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsBuffer", api);
         fn_t fn = fns[api];
         GLuint a_buffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsBuffer");
-        uint32_t ret = (uint32_t)fn(a_buffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsBuffer");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_buffer);
+        else hwgl_host_missing("glIsBuffer");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1733,8 +1865,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsEnabled", api);
         fn_t fn = fns[api];
         GLenum a_cap = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsEnabled");
-        uint32_t ret = (uint32_t)fn(a_cap);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsEnabled");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_cap);
+        else hwgl_host_missing("glIsEnabled");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1748,8 +1882,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsFramebuffer", api);
         fn_t fn = fns[api];
         GLuint a_framebuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsFramebuffer");
-        uint32_t ret = (uint32_t)fn(a_framebuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsFramebuffer");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_framebuffer);
+        else hwgl_host_missing("glIsFramebuffer");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1763,8 +1899,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsFramebufferOES", api);
         fn_t fn = fns[api];
         GLuint a_framebuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsFramebufferOES");
-        uint32_t ret = (uint32_t)fn(a_framebuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsFramebufferOES");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_framebuffer);
+        else hwgl_host_missing("glIsFramebufferOES");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1778,8 +1916,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsProgram", api);
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsProgram");
-        uint32_t ret = (uint32_t)fn(a_program);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsProgram");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_program);
+        else hwgl_host_missing("glIsProgram");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1793,8 +1933,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsRenderbuffer", api);
         fn_t fn = fns[api];
         GLuint a_renderbuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsRenderbuffer");
-        uint32_t ret = (uint32_t)fn(a_renderbuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsRenderbuffer");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_renderbuffer);
+        else hwgl_host_missing("glIsRenderbuffer");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1808,8 +1950,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsRenderbufferOES", api);
         fn_t fn = fns[api];
         GLuint a_renderbuffer = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsRenderbufferOES");
-        uint32_t ret = (uint32_t)fn(a_renderbuffer);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsRenderbufferOES");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_renderbuffer);
+        else hwgl_host_missing("glIsRenderbufferOES");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1823,8 +1967,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsShader", api);
         fn_t fn = fns[api];
         GLuint a_shader = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsShader");
-        uint32_t ret = (uint32_t)fn(a_shader);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsShader");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_shader);
+        else hwgl_host_missing("glIsShader");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1838,8 +1984,10 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glIsTexture", api);
         fn_t fn = fns[api];
         GLuint a_texture = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glIsTexture");
-        uint32_t ret = (uint32_t)fn(a_texture);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glIsTexture");
+        uint32_t ret = 0;
+        if (fn) ret = (uint32_t)fn(a_texture);
+        else hwgl_host_missing("glIsTexture");
         hwgl_reply_begin(r);
         hwgl_reply32(r, ret);
         hwgl_reply_outs(r);
@@ -1854,8 +2002,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfloat a_param = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLightModelf");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLightModelf");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glLightModelf");
         return 0;
     }
     case HWGL_OP_glLightModelfv: {
@@ -1866,8 +2015,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLightModelfv");
-        fn(a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLightModelfv");
+        if (fn) fn(a_pname, a_params);
+        else hwgl_host_missing("glLightModelfv");
         return 0;
     }
     case HWGL_OP_glLightModelx: {
@@ -1878,8 +2028,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfixed a_param = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLightModelx");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLightModelx");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glLightModelx");
         return 0;
     }
     case HWGL_OP_glLightModelxv: {
@@ -1890,8 +2041,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_param = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLightModelxv");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLightModelxv");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glLightModelxv");
         return 0;
     }
     case HWGL_OP_glLightf: {
@@ -1903,8 +2055,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_light = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfloat a_param = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLightf");
-        fn(a_light, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLightf");
+        if (fn) fn(a_light, a_pname, a_param);
+        else hwgl_host_missing("glLightf");
         return 0;
     }
     case HWGL_OP_glLightfv: {
@@ -1916,8 +2069,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_light = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLightfv");
-        fn(a_light, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLightfv");
+        if (fn) fn(a_light, a_pname, a_params);
+        else hwgl_host_missing("glLightfv");
         return 0;
     }
     case HWGL_OP_glLightx: {
@@ -1929,8 +2083,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_light = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfixed a_param = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLightx");
-        fn(a_light, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLightx");
+        if (fn) fn(a_light, a_pname, a_param);
+        else hwgl_host_missing("glLightx");
         return 0;
     }
     case HWGL_OP_glLightxv: {
@@ -1942,8 +2097,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_light = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLightxv");
-        fn(a_light, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLightxv");
+        if (fn) fn(a_light, a_pname, a_params);
+        else hwgl_host_missing("glLightxv");
         return 0;
     }
     case HWGL_OP_glLineWidth: {
@@ -1953,8 +2109,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glLineWidth", api);
         fn_t fn = fns[api];
         GLfloat a_width = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLineWidth");
-        fn(a_width);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLineWidth");
+        if (fn) fn(a_width);
+        else hwgl_host_missing("glLineWidth");
         return 0;
     }
     case HWGL_OP_glLineWidthx: {
@@ -1964,8 +2121,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glLineWidthx", api);
         fn_t fn = fns[api];
         GLfixed a_width = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLineWidthx");
-        fn(a_width);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLineWidthx");
+        if (fn) fn(a_width);
+        else hwgl_host_missing("glLineWidthx");
         return 0;
     }
     case HWGL_OP_glLinkProgram: {
@@ -1975,8 +2133,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glLinkProgram", api);
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLinkProgram");
-        fn(a_program);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLinkProgram");
+        if (fn) fn(a_program);
+        else hwgl_host_missing("glLinkProgram");
         return 0;
     }
     case HWGL_OP_glLoadIdentity: {
@@ -1985,8 +2144,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         int api = hwgl_host_api();
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glLoadIdentity", api);
         fn_t fn = fns[api];
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLoadIdentity");
-        fn();
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLoadIdentity");
+        if (fn) fn();
+        else hwgl_host_missing("glLoadIdentity");
         return 0;
     }
     case HWGL_OP_glLoadMatrixf: {
@@ -1996,8 +2156,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glLoadMatrixf", api);
         fn_t fn = fns[api];
         const void *a_m = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLoadMatrixf");
-        fn(a_m);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLoadMatrixf");
+        if (fn) fn(a_m);
+        else hwgl_host_missing("glLoadMatrixf");
         return 0;
     }
     case HWGL_OP_glLoadMatrixx: {
@@ -2007,8 +2168,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glLoadMatrixx", api);
         fn_t fn = fns[api];
         const void *a_m = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLoadMatrixx");
-        fn(a_m);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLoadMatrixx");
+        if (fn) fn(a_m);
+        else hwgl_host_missing("glLoadMatrixx");
         return 0;
     }
     case HWGL_OP_glLogicOp: {
@@ -2018,8 +2180,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glLogicOp", api);
         fn_t fn = fns[api];
         GLenum a_opcode = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glLogicOp");
-        fn(a_opcode);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glLogicOp");
+        if (fn) fn(a_opcode);
+        else hwgl_host_missing("glLogicOp");
         return 0;
     }
     case HWGL_OP_glMaterialf: {
@@ -2031,8 +2194,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_face = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfloat a_param = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMaterialf");
-        fn(a_face, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMaterialf");
+        if (fn) fn(a_face, a_pname, a_param);
+        else hwgl_host_missing("glMaterialf");
         return 0;
     }
     case HWGL_OP_glMaterialfv: {
@@ -2044,8 +2208,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_face = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMaterialfv");
-        fn(a_face, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMaterialfv");
+        if (fn) fn(a_face, a_pname, a_params);
+        else hwgl_host_missing("glMaterialfv");
         return 0;
     }
     case HWGL_OP_glMaterialx: {
@@ -2057,8 +2222,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_face = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfixed a_param = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMaterialx");
-        fn(a_face, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMaterialx");
+        if (fn) fn(a_face, a_pname, a_param);
+        else hwgl_host_missing("glMaterialx");
         return 0;
     }
     case HWGL_OP_glMaterialxv: {
@@ -2070,8 +2236,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_face = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_param = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMaterialxv");
-        fn(a_face, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMaterialxv");
+        if (fn) fn(a_face, a_pname, a_param);
+        else hwgl_host_missing("glMaterialxv");
         return 0;
     }
     case HWGL_OP_glMatrixMode: {
@@ -2081,8 +2248,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glMatrixMode", api);
         fn_t fn = fns[api];
         GLenum a_mode = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMatrixMode");
-        fn(a_mode);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMatrixMode");
+        if (fn) fn(a_mode);
+        else hwgl_host_missing("glMatrixMode");
         return 0;
     }
     case HWGL_OP_glMultMatrixf: {
@@ -2092,8 +2260,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glMultMatrixf", api);
         fn_t fn = fns[api];
         const void *a_m = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMultMatrixf");
-        fn(a_m);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMultMatrixf");
+        if (fn) fn(a_m);
+        else hwgl_host_missing("glMultMatrixf");
         return 0;
     }
     case HWGL_OP_glMultMatrixx: {
@@ -2103,8 +2272,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glMultMatrixx", api);
         fn_t fn = fns[api];
         const void *a_m = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMultMatrixx");
-        fn(a_m);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMultMatrixx");
+        if (fn) fn(a_m);
+        else hwgl_host_missing("glMultMatrixx");
         return 0;
     }
     case HWGL_OP_glMultiTexCoord4f: {
@@ -2118,8 +2288,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_t = hwgl_rdf(r);
         GLfloat a_r = hwgl_rdf(r);
         GLfloat a_q = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMultiTexCoord4f");
-        fn(a_target, a_s, a_t, a_r, a_q);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMultiTexCoord4f");
+        if (fn) fn(a_target, a_s, a_t, a_r, a_q);
+        else hwgl_host_missing("glMultiTexCoord4f");
         return 0;
     }
     case HWGL_OP_glMultiTexCoord4x: {
@@ -2133,8 +2304,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_t = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_r = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_q = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glMultiTexCoord4x");
-        fn(a_texture, a_s, a_t, a_r, a_q);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glMultiTexCoord4x");
+        if (fn) fn(a_texture, a_s, a_t, a_r, a_q);
+        else hwgl_host_missing("glMultiTexCoord4x");
         return 0;
     }
     case HWGL_OP_glNormal3f: {
@@ -2146,8 +2318,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_nx = hwgl_rdf(r);
         GLfloat a_ny = hwgl_rdf(r);
         GLfloat a_nz = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glNormal3f");
-        fn(a_nx, a_ny, a_nz);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glNormal3f");
+        if (fn) fn(a_nx, a_ny, a_nz);
+        else hwgl_host_missing("glNormal3f");
         return 0;
     }
     case HWGL_OP_glNormal3x: {
@@ -2159,8 +2332,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_nx = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_ny = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_nz = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glNormal3x");
-        fn(a_nx, a_ny, a_nz);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glNormal3x");
+        if (fn) fn(a_nx, a_ny, a_nz);
+        else hwgl_host_missing("glNormal3x");
         return 0;
     }
     case HWGL_OP_glOrthof: {
@@ -2175,8 +2349,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_t = hwgl_rdf(r);
         GLfloat a_n = hwgl_rdf(r);
         GLfloat a_f = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glOrthof");
-        fn(a_l, a_r, a_b, a_t, a_n, a_f);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glOrthof");
+        if (fn) fn(a_l, a_r, a_b, a_t, a_n, a_f);
+        else hwgl_host_missing("glOrthof");
         return 0;
     }
     case HWGL_OP_glOrthox: {
@@ -2191,8 +2366,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_t = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_n = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_f = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glOrthox");
-        fn(a_l, a_r, a_b, a_t, a_n, a_f);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glOrthox");
+        if (fn) fn(a_l, a_r, a_b, a_t, a_n, a_f);
+        else hwgl_host_missing("glOrthox");
         return 0;
     }
     case HWGL_OP_glPixelStorei: {
@@ -2203,8 +2379,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLint a_param = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPixelStorei");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPixelStorei");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glPixelStorei");
         return 0;
     }
     case HWGL_OP_glPointParameterf: {
@@ -2215,8 +2392,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfloat a_param = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPointParameterf");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPointParameterf");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glPointParameterf");
         return 0;
     }
     case HWGL_OP_glPointParameterfv: {
@@ -2227,8 +2405,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPointParameterfv");
-        fn(a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPointParameterfv");
+        if (fn) fn(a_pname, a_params);
+        else hwgl_host_missing("glPointParameterfv");
         return 0;
     }
     case HWGL_OP_glPointParameterx: {
@@ -2239,8 +2418,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfixed a_param = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPointParameterx");
-        fn(a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPointParameterx");
+        if (fn) fn(a_pname, a_param);
+        else hwgl_host_missing("glPointParameterx");
         return 0;
     }
     case HWGL_OP_glPointParameterxv: {
@@ -2251,8 +2431,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPointParameterxv");
-        fn(a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPointParameterxv");
+        if (fn) fn(a_pname, a_params);
+        else hwgl_host_missing("glPointParameterxv");
         return 0;
     }
     case HWGL_OP_glPointSize: {
@@ -2262,8 +2443,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glPointSize", api);
         fn_t fn = fns[api];
         GLfloat a_size = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPointSize");
-        fn(a_size);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPointSize");
+        if (fn) fn(a_size);
+        else hwgl_host_missing("glPointSize");
         return 0;
     }
     case HWGL_OP_glPointSizex: {
@@ -2273,8 +2455,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glPointSizex", api);
         fn_t fn = fns[api];
         GLfixed a_size = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPointSizex");
-        fn(a_size);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPointSizex");
+        if (fn) fn(a_size);
+        else hwgl_host_missing("glPointSizex");
         return 0;
     }
     case HWGL_OP_glPolygonOffset: {
@@ -2285,8 +2468,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLfloat a_factor = hwgl_rdf(r);
         GLfloat a_units = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPolygonOffset");
-        fn(a_factor, a_units);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPolygonOffset");
+        if (fn) fn(a_factor, a_units);
+        else hwgl_host_missing("glPolygonOffset");
         return 0;
     }
     case HWGL_OP_glPolygonOffsetx: {
@@ -2297,8 +2481,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLfixed a_factor = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_units = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPolygonOffsetx");
-        fn(a_factor, a_units);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPolygonOffsetx");
+        if (fn) fn(a_factor, a_units);
+        else hwgl_host_missing("glPolygonOffsetx");
         return 0;
     }
     case HWGL_OP_glPopMatrix: {
@@ -2307,8 +2492,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         int api = hwgl_host_api();
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glPopMatrix", api);
         fn_t fn = fns[api];
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPopMatrix");
-        fn();
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPopMatrix");
+        if (fn) fn();
+        else hwgl_host_missing("glPopMatrix");
         return 0;
     }
     case HWGL_OP_glPushMatrix: {
@@ -2317,8 +2503,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         int api = hwgl_host_api();
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glPushMatrix", api);
         fn_t fn = fns[api];
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glPushMatrix");
-        fn();
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glPushMatrix");
+        if (fn) fn();
+        else hwgl_host_missing("glPushMatrix");
         return 0;
     }
     case HWGL_OP_glReadPixels: {
@@ -2334,8 +2521,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_format = (GLenum)hwgl_rd32(r);
         GLenum a_type = (GLenum)hwgl_rd32(r);
         void *a_pixels = hwgl_rd_out(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glReadPixels");
-        fn(a_x, a_y, a_width, a_height, a_format, a_type, a_pixels);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glReadPixels");
+        if (fn) fn(a_x, a_y, a_width, a_height, a_format, a_type, a_pixels);
+        else hwgl_host_missing("glReadPixels");
         hwgl_reply_begin(r);
         hwgl_reply_outs(r);
         hwgl_reply_end(r);
@@ -2347,8 +2535,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         int api = hwgl_host_api();
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glReleaseShaderCompiler", api);
         fn_t fn = fns[api];
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glReleaseShaderCompiler");
-        fn();
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glReleaseShaderCompiler");
+        if (fn) fn();
+        else hwgl_host_missing("glReleaseShaderCompiler");
         return 0;
     }
     case HWGL_OP_glRenderbufferStorage: {
@@ -2361,8 +2550,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_internalformat = (GLenum)hwgl_rd32(r);
         GLsizei a_width = (GLsizei)(int32_t)hwgl_rd32(r);
         GLsizei a_height = (GLsizei)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glRenderbufferStorage");
-        fn(a_target, a_internalformat, a_width, a_height);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glRenderbufferStorage");
+        if (fn) fn(a_target, a_internalformat, a_width, a_height);
+        else hwgl_host_missing("glRenderbufferStorage");
         return 0;
     }
     case HWGL_OP_glRenderbufferStorageOES: {
@@ -2375,8 +2565,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_internalformat = (GLenum)hwgl_rd32(r);
         GLsizei a_width = (GLsizei)(int32_t)hwgl_rd32(r);
         GLsizei a_height = (GLsizei)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glRenderbufferStorageOES");
-        fn(a_target, a_internalformat, a_width, a_height);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glRenderbufferStorageOES");
+        if (fn) fn(a_target, a_internalformat, a_width, a_height);
+        else hwgl_host_missing("glRenderbufferStorageOES");
         return 0;
     }
     case HWGL_OP_glRotatef: {
@@ -2389,8 +2580,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_x = hwgl_rdf(r);
         GLfloat a_y = hwgl_rdf(r);
         GLfloat a_z = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glRotatef");
-        fn(a_angle, a_x, a_y, a_z);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glRotatef");
+        if (fn) fn(a_angle, a_x, a_y, a_z);
+        else hwgl_host_missing("glRotatef");
         return 0;
     }
     case HWGL_OP_glRotatex: {
@@ -2403,8 +2595,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_x = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_y = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_z = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glRotatex");
-        fn(a_angle, a_x, a_y, a_z);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glRotatex");
+        if (fn) fn(a_angle, a_x, a_y, a_z);
+        else hwgl_host_missing("glRotatex");
         return 0;
     }
     case HWGL_OP_glSampleCoverage: {
@@ -2415,8 +2608,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLfloat a_value = hwgl_rdf(r);
         GLboolean a_invert = (GLboolean)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glSampleCoverage");
-        fn(a_value, a_invert);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glSampleCoverage");
+        if (fn) fn(a_value, a_invert);
+        else hwgl_host_missing("glSampleCoverage");
         return 0;
     }
     case HWGL_OP_glSampleCoveragex: {
@@ -2427,8 +2621,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLclampx a_value = (GLclampx)(int32_t)hwgl_rd32(r);
         GLboolean a_invert = (GLboolean)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glSampleCoveragex");
-        fn(a_value, a_invert);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glSampleCoveragex");
+        if (fn) fn(a_value, a_invert);
+        else hwgl_host_missing("glSampleCoveragex");
         return 0;
     }
     case HWGL_OP_glScalef: {
@@ -2440,8 +2635,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_x = hwgl_rdf(r);
         GLfloat a_y = hwgl_rdf(r);
         GLfloat a_z = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glScalef");
-        fn(a_x, a_y, a_z);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glScalef");
+        if (fn) fn(a_x, a_y, a_z);
+        else hwgl_host_missing("glScalef");
         return 0;
     }
     case HWGL_OP_glScalex: {
@@ -2453,8 +2649,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_x = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_y = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_z = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glScalex");
-        fn(a_x, a_y, a_z);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glScalex");
+        if (fn) fn(a_x, a_y, a_z);
+        else hwgl_host_missing("glScalex");
         return 0;
     }
     case HWGL_OP_glScissor: {
@@ -2467,8 +2664,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_y = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_width = (GLsizei)(int32_t)hwgl_rd32(r);
         GLsizei a_height = (GLsizei)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glScissor");
-        fn(a_x, a_y, a_width, a_height);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glScissor");
+        if (fn) fn(a_x, a_y, a_width, a_height);
+        else hwgl_host_missing("glScissor");
         return 0;
     }
     case HWGL_OP_glShadeModel: {
@@ -2478,8 +2676,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glShadeModel", api);
         fn_t fn = fns[api];
         GLenum a_mode = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glShadeModel");
-        fn(a_mode);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glShadeModel");
+        if (fn) fn(a_mode);
+        else hwgl_host_missing("glShadeModel");
         return 0;
     }
     case HWGL_OP_glShaderBinary: {
@@ -2493,8 +2692,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_binaryformat = (GLenum)hwgl_rd32(r);
         const void *a_binary = hwgl_rd_blob(r, NULL);
         GLsizei a_length = (GLsizei)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glShaderBinary");
-        fn(a_count, a_shaders, a_binaryformat, a_binary, a_length);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glShaderBinary");
+        if (fn) fn(a_count, a_shaders, a_binaryformat, a_binary, a_length);
+        else hwgl_host_missing("glShaderBinary");
         return 0;
     }
     case HWGL_OP_glStencilFunc: {
@@ -2506,8 +2706,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_func = (GLenum)hwgl_rd32(r);
         GLint a_ref = (GLint)(int32_t)hwgl_rd32(r);
         GLuint a_mask = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glStencilFunc");
-        fn(a_func, a_ref, a_mask);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glStencilFunc");
+        if (fn) fn(a_func, a_ref, a_mask);
+        else hwgl_host_missing("glStencilFunc");
         return 0;
     }
     case HWGL_OP_glStencilFuncSeparate: {
@@ -2520,8 +2721,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_func = (GLenum)hwgl_rd32(r);
         GLint a_ref = (GLint)(int32_t)hwgl_rd32(r);
         GLuint a_mask = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glStencilFuncSeparate");
-        fn(a_face, a_func, a_ref, a_mask);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glStencilFuncSeparate");
+        if (fn) fn(a_face, a_func, a_ref, a_mask);
+        else hwgl_host_missing("glStencilFuncSeparate");
         return 0;
     }
     case HWGL_OP_glStencilMask: {
@@ -2531,8 +2733,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glStencilMask", api);
         fn_t fn = fns[api];
         GLuint a_mask = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glStencilMask");
-        fn(a_mask);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glStencilMask");
+        if (fn) fn(a_mask);
+        else hwgl_host_missing("glStencilMask");
         return 0;
     }
     case HWGL_OP_glStencilMaskSeparate: {
@@ -2543,8 +2746,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLenum a_face = (GLenum)hwgl_rd32(r);
         GLuint a_mask = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glStencilMaskSeparate");
-        fn(a_face, a_mask);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glStencilMaskSeparate");
+        if (fn) fn(a_face, a_mask);
+        else hwgl_host_missing("glStencilMaskSeparate");
         return 0;
     }
     case HWGL_OP_glStencilOp: {
@@ -2556,8 +2760,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_fail = (GLenum)hwgl_rd32(r);
         GLenum a_zfail = (GLenum)hwgl_rd32(r);
         GLenum a_zpass = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glStencilOp");
-        fn(a_fail, a_zfail, a_zpass);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glStencilOp");
+        if (fn) fn(a_fail, a_zfail, a_zpass);
+        else hwgl_host_missing("glStencilOp");
         return 0;
     }
     case HWGL_OP_glStencilOpSeparate: {
@@ -2570,8 +2775,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_sfail = (GLenum)hwgl_rd32(r);
         GLenum a_dpfail = (GLenum)hwgl_rd32(r);
         GLenum a_dppass = (GLenum)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glStencilOpSeparate");
-        fn(a_face, a_sfail, a_dpfail, a_dppass);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glStencilOpSeparate");
+        if (fn) fn(a_face, a_sfail, a_dpfail, a_dppass);
+        else hwgl_host_missing("glStencilOpSeparate");
         return 0;
     }
     case HWGL_OP_glTexEnvf: {
@@ -2583,8 +2789,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfloat a_param = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexEnvf");
-        fn(a_target, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexEnvf");
+        if (fn) fn(a_target, a_pname, a_param);
+        else hwgl_host_missing("glTexEnvf");
         return 0;
     }
     case HWGL_OP_glTexEnvfv: {
@@ -2596,8 +2803,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexEnvfv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexEnvfv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glTexEnvfv");
         return 0;
     }
     case HWGL_OP_glTexEnvi: {
@@ -2609,8 +2817,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLint a_param = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexEnvi");
-        fn(a_target, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexEnvi");
+        if (fn) fn(a_target, a_pname, a_param);
+        else hwgl_host_missing("glTexEnvi");
         return 0;
     }
     case HWGL_OP_glTexEnviv: {
@@ -2622,8 +2831,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexEnviv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexEnviv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glTexEnviv");
         return 0;
     }
     case HWGL_OP_glTexEnvx: {
@@ -2635,8 +2845,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfixed a_param = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexEnvx");
-        fn(a_target, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexEnvx");
+        if (fn) fn(a_target, a_pname, a_param);
+        else hwgl_host_missing("glTexEnvx");
         return 0;
     }
     case HWGL_OP_glTexEnvxv: {
@@ -2648,8 +2859,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexEnvxv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexEnvxv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glTexEnvxv");
         return 0;
     }
     case HWGL_OP_glTexImage2D: {
@@ -2667,8 +2879,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_format = (GLenum)hwgl_rd32(r);
         GLenum a_type = (GLenum)hwgl_rd32(r);
         const void *a_pixels = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexImage2D");
-        fn(a_target, a_level, a_internalformat, a_width, a_height, a_border, a_format, a_type, a_pixels);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexImage2D");
+        if (fn) fn(a_target, a_level, a_internalformat, a_width, a_height, a_border, a_format, a_type, a_pixels);
+        else hwgl_host_missing("glTexImage2D");
         return 0;
     }
     case HWGL_OP_glTexParameterf: {
@@ -2680,8 +2893,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfloat a_param = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexParameterf");
-        fn(a_target, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexParameterf");
+        if (fn) fn(a_target, a_pname, a_param);
+        else hwgl_host_missing("glTexParameterf");
         return 0;
     }
     case HWGL_OP_glTexParameterfv: {
@@ -2693,8 +2907,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexParameterfv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexParameterfv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glTexParameterfv");
         return 0;
     }
     case HWGL_OP_glTexParameteri: {
@@ -2706,8 +2921,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLint a_param = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexParameteri");
-        fn(a_target, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexParameteri");
+        if (fn) fn(a_target, a_pname, a_param);
+        else hwgl_host_missing("glTexParameteri");
         return 0;
     }
     case HWGL_OP_glTexParameteriv: {
@@ -2719,8 +2935,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexParameteriv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexParameteriv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glTexParameteriv");
         return 0;
     }
     case HWGL_OP_glTexParameterx: {
@@ -2732,8 +2949,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         GLfixed a_param = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexParameterx");
-        fn(a_target, a_pname, a_param);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexParameterx");
+        if (fn) fn(a_target, a_pname, a_param);
+        else hwgl_host_missing("glTexParameterx");
         return 0;
     }
     case HWGL_OP_glTexParameterxv: {
@@ -2745,8 +2963,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_target = (GLenum)hwgl_rd32(r);
         GLenum a_pname = (GLenum)hwgl_rd32(r);
         const void *a_params = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexParameterxv");
-        fn(a_target, a_pname, a_params);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexParameterxv");
+        if (fn) fn(a_target, a_pname, a_params);
+        else hwgl_host_missing("glTexParameterxv");
         return 0;
     }
     case HWGL_OP_glTexSubImage2D: {
@@ -2764,8 +2983,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLenum a_format = (GLenum)hwgl_rd32(r);
         GLenum a_type = (GLenum)hwgl_rd32(r);
         const void *a_pixels = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTexSubImage2D");
-        fn(a_target, a_level, a_xoffset, a_yoffset, a_width, a_height, a_format, a_type, a_pixels);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTexSubImage2D");
+        if (fn) fn(a_target, a_level, a_xoffset, a_yoffset, a_width, a_height, a_format, a_type, a_pixels);
+        else hwgl_host_missing("glTexSubImage2D");
         return 0;
     }
     case HWGL_OP_glTranslatef: {
@@ -2777,8 +2997,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_x = hwgl_rdf(r);
         GLfloat a_y = hwgl_rdf(r);
         GLfloat a_z = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTranslatef");
-        fn(a_x, a_y, a_z);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTranslatef");
+        if (fn) fn(a_x, a_y, a_z);
+        else hwgl_host_missing("glTranslatef");
         return 0;
     }
     case HWGL_OP_glTranslatex: {
@@ -2790,8 +3011,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfixed a_x = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_y = (GLfixed)(int32_t)hwgl_rd32(r);
         GLfixed a_z = (GLfixed)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glTranslatex");
-        fn(a_x, a_y, a_z);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glTranslatex");
+        if (fn) fn(a_x, a_y, a_z);
+        else hwgl_host_missing("glTranslatex");
         return 0;
     }
     case HWGL_OP_glUniform1f: {
@@ -2802,8 +3024,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLfloat a_v0 = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform1f");
-        fn(a_location, a_v0);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform1f");
+        if (fn) fn(a_location, a_v0);
+        else hwgl_host_missing("glUniform1f");
         return 0;
     }
     case HWGL_OP_glUniform1fv: {
@@ -2815,8 +3038,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform1fv");
-        fn(a_location, a_count, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform1fv");
+        if (fn) fn(a_location, a_count, a_value);
+        else hwgl_host_missing("glUniform1fv");
         return 0;
     }
     case HWGL_OP_glUniform1i: {
@@ -2827,8 +3051,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_v0 = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform1i");
-        fn(a_location, a_v0);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform1i");
+        if (fn) fn(a_location, a_v0);
+        else hwgl_host_missing("glUniform1i");
         return 0;
     }
     case HWGL_OP_glUniform1iv: {
@@ -2840,8 +3065,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform1iv");
-        fn(a_location, a_count, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform1iv");
+        if (fn) fn(a_location, a_count, a_value);
+        else hwgl_host_missing("glUniform1iv");
         return 0;
     }
     case HWGL_OP_glUniform2f: {
@@ -2853,8 +3079,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLfloat a_v0 = hwgl_rdf(r);
         GLfloat a_v1 = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform2f");
-        fn(a_location, a_v0, a_v1);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform2f");
+        if (fn) fn(a_location, a_v0, a_v1);
+        else hwgl_host_missing("glUniform2f");
         return 0;
     }
     case HWGL_OP_glUniform2fv: {
@@ -2866,8 +3093,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform2fv");
-        fn(a_location, a_count, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform2fv");
+        if (fn) fn(a_location, a_count, a_value);
+        else hwgl_host_missing("glUniform2fv");
         return 0;
     }
     case HWGL_OP_glUniform2i: {
@@ -2879,8 +3107,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_v0 = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_v1 = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform2i");
-        fn(a_location, a_v0, a_v1);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform2i");
+        if (fn) fn(a_location, a_v0, a_v1);
+        else hwgl_host_missing("glUniform2i");
         return 0;
     }
     case HWGL_OP_glUniform2iv: {
@@ -2892,8 +3121,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform2iv");
-        fn(a_location, a_count, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform2iv");
+        if (fn) fn(a_location, a_count, a_value);
+        else hwgl_host_missing("glUniform2iv");
         return 0;
     }
     case HWGL_OP_glUniform3f: {
@@ -2906,8 +3136,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_v0 = hwgl_rdf(r);
         GLfloat a_v1 = hwgl_rdf(r);
         GLfloat a_v2 = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform3f");
-        fn(a_location, a_v0, a_v1, a_v2);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform3f");
+        if (fn) fn(a_location, a_v0, a_v1, a_v2);
+        else hwgl_host_missing("glUniform3f");
         return 0;
     }
     case HWGL_OP_glUniform3fv: {
@@ -2919,8 +3150,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform3fv");
-        fn(a_location, a_count, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform3fv");
+        if (fn) fn(a_location, a_count, a_value);
+        else hwgl_host_missing("glUniform3fv");
         return 0;
     }
     case HWGL_OP_glUniform3i: {
@@ -2933,8 +3165,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_v0 = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_v1 = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_v2 = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform3i");
-        fn(a_location, a_v0, a_v1, a_v2);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform3i");
+        if (fn) fn(a_location, a_v0, a_v1, a_v2);
+        else hwgl_host_missing("glUniform3i");
         return 0;
     }
     case HWGL_OP_glUniform3iv: {
@@ -2946,8 +3179,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform3iv");
-        fn(a_location, a_count, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform3iv");
+        if (fn) fn(a_location, a_count, a_value);
+        else hwgl_host_missing("glUniform3iv");
         return 0;
     }
     case HWGL_OP_glUniform4f: {
@@ -2961,8 +3195,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_v1 = hwgl_rdf(r);
         GLfloat a_v2 = hwgl_rdf(r);
         GLfloat a_v3 = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform4f");
-        fn(a_location, a_v0, a_v1, a_v2, a_v3);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform4f");
+        if (fn) fn(a_location, a_v0, a_v1, a_v2, a_v3);
+        else hwgl_host_missing("glUniform4f");
         return 0;
     }
     case HWGL_OP_glUniform4fv: {
@@ -2974,8 +3209,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform4fv");
-        fn(a_location, a_count, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform4fv");
+        if (fn) fn(a_location, a_count, a_value);
+        else hwgl_host_missing("glUniform4fv");
         return 0;
     }
     case HWGL_OP_glUniform4i: {
@@ -2989,8 +3225,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_v1 = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_v2 = (GLint)(int32_t)hwgl_rd32(r);
         GLint a_v3 = (GLint)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform4i");
-        fn(a_location, a_v0, a_v1, a_v2, a_v3);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform4i");
+        if (fn) fn(a_location, a_v0, a_v1, a_v2, a_v3);
+        else hwgl_host_missing("glUniform4i");
         return 0;
     }
     case HWGL_OP_glUniform4iv: {
@@ -3002,8 +3239,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_location = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniform4iv");
-        fn(a_location, a_count, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniform4iv");
+        if (fn) fn(a_location, a_count, a_value);
+        else hwgl_host_missing("glUniform4iv");
         return 0;
     }
     case HWGL_OP_glUniformMatrix2fv: {
@@ -3016,8 +3254,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         GLboolean a_transpose = (GLboolean)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniformMatrix2fv");
-        fn(a_location, a_count, a_transpose, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniformMatrix2fv");
+        if (fn) fn(a_location, a_count, a_transpose, a_value);
+        else hwgl_host_missing("glUniformMatrix2fv");
         return 0;
     }
     case HWGL_OP_glUniformMatrix3fv: {
@@ -3030,8 +3269,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         GLboolean a_transpose = (GLboolean)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniformMatrix3fv");
-        fn(a_location, a_count, a_transpose, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniformMatrix3fv");
+        if (fn) fn(a_location, a_count, a_transpose, a_value);
+        else hwgl_host_missing("glUniformMatrix3fv");
         return 0;
     }
     case HWGL_OP_glUniformMatrix4fv: {
@@ -3044,8 +3284,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLsizei a_count = (GLsizei)(int32_t)hwgl_rd32(r);
         GLboolean a_transpose = (GLboolean)hwgl_rd32(r);
         const void *a_value = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUniformMatrix4fv");
-        fn(a_location, a_count, a_transpose, a_value);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUniformMatrix4fv");
+        if (fn) fn(a_location, a_count, a_transpose, a_value);
+        else hwgl_host_missing("glUniformMatrix4fv");
         return 0;
     }
     case HWGL_OP_glUseProgram: {
@@ -3055,8 +3296,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glUseProgram", api);
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glUseProgram");
-        fn(a_program);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glUseProgram");
+        if (fn) fn(a_program);
+        else hwgl_host_missing("glUseProgram");
         return 0;
     }
     case HWGL_OP_glValidateProgram: {
@@ -3066,8 +3308,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         if (!fns[api]) fns[api] = (fn_t)hwgl_host_proc_api("glValidateProgram", api);
         fn_t fn = fns[api];
         GLuint a_program = (GLuint)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glValidateProgram");
-        fn(a_program);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glValidateProgram");
+        if (fn) fn(a_program);
+        else hwgl_host_missing("glValidateProgram");
         return 0;
     }
     case HWGL_OP_glVertexAttrib1f: {
@@ -3078,8 +3321,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_index = (GLuint)hwgl_rd32(r);
         GLfloat a_x = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glVertexAttrib1f");
-        fn(a_index, a_x);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glVertexAttrib1f");
+        if (fn) fn(a_index, a_x);
+        else hwgl_host_missing("glVertexAttrib1f");
         return 0;
     }
     case HWGL_OP_glVertexAttrib1fv: {
@@ -3090,8 +3334,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_index = (GLuint)hwgl_rd32(r);
         const void *a_v = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glVertexAttrib1fv");
-        fn(a_index, a_v);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glVertexAttrib1fv");
+        if (fn) fn(a_index, a_v);
+        else hwgl_host_missing("glVertexAttrib1fv");
         return 0;
     }
     case HWGL_OP_glVertexAttrib2f: {
@@ -3103,8 +3348,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLuint a_index = (GLuint)hwgl_rd32(r);
         GLfloat a_x = hwgl_rdf(r);
         GLfloat a_y = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glVertexAttrib2f");
-        fn(a_index, a_x, a_y);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glVertexAttrib2f");
+        if (fn) fn(a_index, a_x, a_y);
+        else hwgl_host_missing("glVertexAttrib2f");
         return 0;
     }
     case HWGL_OP_glVertexAttrib2fv: {
@@ -3115,8 +3361,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_index = (GLuint)hwgl_rd32(r);
         const void *a_v = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glVertexAttrib2fv");
-        fn(a_index, a_v);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glVertexAttrib2fv");
+        if (fn) fn(a_index, a_v);
+        else hwgl_host_missing("glVertexAttrib2fv");
         return 0;
     }
     case HWGL_OP_glVertexAttrib3f: {
@@ -3129,8 +3376,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_x = hwgl_rdf(r);
         GLfloat a_y = hwgl_rdf(r);
         GLfloat a_z = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glVertexAttrib3f");
-        fn(a_index, a_x, a_y, a_z);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glVertexAttrib3f");
+        if (fn) fn(a_index, a_x, a_y, a_z);
+        else hwgl_host_missing("glVertexAttrib3f");
         return 0;
     }
     case HWGL_OP_glVertexAttrib3fv: {
@@ -3141,8 +3389,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_index = (GLuint)hwgl_rd32(r);
         const void *a_v = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glVertexAttrib3fv");
-        fn(a_index, a_v);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glVertexAttrib3fv");
+        if (fn) fn(a_index, a_v);
+        else hwgl_host_missing("glVertexAttrib3fv");
         return 0;
     }
     case HWGL_OP_glVertexAttrib4f: {
@@ -3156,8 +3405,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLfloat a_y = hwgl_rdf(r);
         GLfloat a_z = hwgl_rdf(r);
         GLfloat a_w = hwgl_rdf(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glVertexAttrib4f");
-        fn(a_index, a_x, a_y, a_z, a_w);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glVertexAttrib4f");
+        if (fn) fn(a_index, a_x, a_y, a_z, a_w);
+        else hwgl_host_missing("glVertexAttrib4f");
         return 0;
     }
     case HWGL_OP_glVertexAttrib4fv: {
@@ -3168,8 +3418,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         fn_t fn = fns[api];
         GLuint a_index = (GLuint)hwgl_rd32(r);
         const void *a_v = hwgl_rd_blob(r, NULL);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glVertexAttrib4fv");
-        fn(a_index, a_v);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glVertexAttrib4fv");
+        if (fn) fn(a_index, a_v);
+        else hwgl_host_missing("glVertexAttrib4fv");
         return 0;
     }
     case HWGL_OP_glViewport: {
@@ -3182,8 +3433,9 @@ int hwgl_host_dispatch_gen(uint32_t op, struct hwgl_rd *r)
         GLint a_y = (GLint)(int32_t)hwgl_rd32(r);
         GLsizei a_width = (GLsizei)(int32_t)hwgl_rd32(r);
         GLsizei a_height = (GLsizei)(int32_t)hwgl_rd32(r);
-        if (hwgl_rd_bad(r) || !fn) return hwgl_host_fail(r, "glViewport");
-        fn(a_x, a_y, a_width, a_height);
+        if (hwgl_rd_bad(r)) return hwgl_host_fail(r, "glViewport");
+        if (fn) fn(a_x, a_y, a_width, a_height);
+        else hwgl_host_missing("glViewport");
         return 0;
     }
     default:

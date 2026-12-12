@@ -155,6 +155,7 @@ int main(int argc, char **argv)
     stops("eglCreateImageKHR attributes with no EGL_NONE",
           WORDS(HWGL_OP_E_CREATE_IMAGE, 32, 1, 0x30B1, 1, 8, 0x30BC, 0));
     stops("glEGLImageTarget of a third kind", WORDS(HWGL_OP_G_EGL_IMAGE_TARGET, 20, 2, 0x0DE1, 1));
+    stops("a pending frame's surface missing", WORDS(HWGL_OP_E_PRESENT_PENDING, 8));
 
     // and a well-formed call is answered: eglInitialize gives ok, 1, 4 or later
     struct helper h = start();
@@ -172,6 +173,21 @@ int main(int argc, char **argv)
     }
     CHECK("eglInitialize is answered: length, ok, version",
           have == sizeof reply && reply[0] == 16 && reply[1] == 1 && reply[2] == 1 && reply[3] >= 4);
+    // a pending frame asked of a surface the helper never made: none
+    const uint32_t pend[] = { HWGL_OP_E_PRESENT_PENDING, 12, 0xffffffffu };
+    uint32_t pr[2] = { 0 };
+    got = write(h.sock, pend, sizeof pend) == (ssize_t)sizeof pend;
+    have = 0;
+    while (got && have < sizeof pr) {
+        ssize_t k = read(h.sock, (uint8_t *)pr + have, sizeof pr - have);
+        if (k < 0 && errno == EINTR)
+            continue;
+        if (k <= 0)
+            break;
+        have += (size_t)k;
+    }
+    CHECK("a pending frame of a surface that is not: answered, none",
+          have == sizeof pr && pr[0] == 8 && pr[1] == HWGL_NULL);
     CHECK("and the helper ends with the title's connection, status 0", send_and_end(h, NULL, 0, NULL) == 0);
 
     printf("%s\n", s_fail ? "test_hwgl_wire: FAILED" : "test_hwgl_wire: all passed");
