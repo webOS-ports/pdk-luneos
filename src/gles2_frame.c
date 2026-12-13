@@ -294,14 +294,24 @@ static int active_here(void)
 // an object on its first bind, as GLES does, or has the name in use.
 #define FRAME_NAME 0xFFFFFFFEu
 
+// Mesa 22, like Mali, hands out one past the highest name in use; Mesa keeps
+// ~0 for itself and goes on from 1, Mali gives ~0 out. After the frame's
+// name a title on Mali was given ~0 (0xffffffff), which apkenv takes for "no
+// framebuffer": Temple Run 2 drew nothing under hwgl. Where the GL gives ~0
+// next, the frame takes that name too, and the title's names start at 1.
 static GLuint frame_name(void (*bind)(GLenum, GLuint), GLenum target, GLboolean (*is)(GLuint),
-                         void (*gen)(GLsizei, GLuint *))
+                         void (*gen)(GLsizei, GLuint *), void (*del)(GLsizei, const GLuint *))
 {
     GLuint name = FRAME_NAME;
     if (is && !is(name)) {
         bind(target, name);
-        if (is(name))
+        if (is(name)) {
+            GLuint after = 0;
+            gen(1, &after);
+            if (after != 0xFFFFFFFFu && after)
+                del(1, &after);
             return name;
+        }
     }
     gen(1, &name);
     return name;
@@ -381,11 +391,18 @@ EXPORT int pdk_gl2_begin(int w, int h)
     void *ctx = gl.cur_ctx();
     if (!ctx)
         return 0;
-    if (off_active && ctx == off_ctx && w == off_w && h == off_h) {
+    // The same context, unless it was destroyed and a new one took its
+    // handle (a driver can give a freed context's address to the next one):
+    // then the frame's texture is not there and the frame is made anew.
+    if (off_active && ctx == off_ctx && w == off_w && h == off_h &&
+        (!gl.is_tex || gl.is_tex(off_tex))) {
         gl.bind_fb(GL_FRAMEBUFFER, off_fb);
         gl.viewport(0, 0, w, h);
         return 1;
     }
+    // Its objects went with the old context: no names to delete in this one.
+    if (off_active && ctx == off_ctx && gl.is_tex && !gl.is_tex(off_tex))
+        off_ctx = NULL;
     off_release();
     // a GLES 2 context or later: a GLES 1 one has no shaders
     const char *version = (const char *)gl.get_string(GL_VERSION);
@@ -411,7 +428,7 @@ EXPORT int pdk_gl2_begin(int w, int h)
     }
     GLint saved_tex = 0, saved_rb = 0;
     gl.getiv(GL_TEXTURE_BINDING_2D, &saved_tex);
-    off_tex = frame_name(gl.bind_tex, GL_TEXTURE_2D, gl.is_tex, gl.gen_tex);
+    off_tex = frame_name(gl.bind_tex, GL_TEXTURE_2D, gl.is_tex, gl.gen_tex, gl.del_tex);
     gl.bind_tex(GL_TEXTURE_2D, off_tex);
     gl.tex_image(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     gl.tex_parami(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -422,12 +439,12 @@ EXPORT int pdk_gl2_begin(int w, int h)
 
     const int packed = version[10] >= '3' || has_extension("GL_OES_packed_depth_stencil");
     gl.getiv(0x8CA7 /* RENDERBUFFER_BINDING */, &saved_rb);
-    off_depth = frame_name(gl.bind_rb, GL_RENDERBUFFER, gl.is_rb, gl.gen_rb);
+    off_depth = frame_name(gl.bind_rb, GL_RENDERBUFFER, gl.is_rb, gl.gen_rb, gl.del_rb);
     gl.bind_rb(GL_RENDERBUFFER, off_depth);
     gl.rb_storage(GL_RENDERBUFFER, packed ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT16, w, h);
     gl.bind_rb(GL_RENDERBUFFER, (GLuint)saved_rb);
 
-    off_fb = frame_name(gl.bind_fb, GL_FRAMEBUFFER, gl.is_fb, gl.gen_fb);
+    off_fb = frame_name(gl.bind_fb, GL_FRAMEBUFFER, gl.is_fb, gl.gen_fb, gl.del_fb);
     gl.bind_fb(GL_FRAMEBUFFER, off_fb);
     gl.fb_tex(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, off_tex, 0);
     gl.fb_rb(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, off_depth);

@@ -181,7 +181,7 @@ does four things:
    `SDL_OPENGL`.
 2. Calls `request_gles_profile()`, which reaches *past* sdl12-compat to SDL2's own
    `SDL_GL_SetAttribute` and sets `SDL_GL_CONTEXT_PROFILE_MASK` to ES. See
-   [graphics.md](graphics.md#sdl12-compat-only-ever-asks-for-desktop-gl).
+   [graphics.md](graphics.md#2-sdl12-compat-only-ever-asks-for-desktop-gl).
 3. Resolves `0x0` — "native resolution" — to the actual display size, and clamps
    oversized requests (`PDK_NO_CLAMP=1` to disable).
 4. Optionally reuses the existing surface for an identical mode-set
@@ -290,8 +290,9 @@ wl_registry@2.global(17, "xdg_wm_base", 1)
  -> wl_surface@15.commit()
 ```
 
-The patch lives in meta-luneos, not here:
-`recipes-webos-ose/luna-surfacemanager/luna-surfacemanager/0016-Advertise-xdg_wm_base-so-modern-toolkits-can-map-wind.patch`.
+This began as a patch in meta-luneos (`0016-Advertise-xdg_wm_base-...`) and is
+now in webOS-ports' luna-surfacemanager itself, together with starting an
+xdg_shell window at the card size (`23c5af8`, `379af05`). No patch is needed.
 
 ## The jail
 

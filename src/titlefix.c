@@ -2,6 +2,8 @@
 // (an instruction, or a literal its code loads), made when the title starts; and zeroed mallocs for the titles
 // that count on them (see s_zero_heap). pdk-run preloads this library into
 // the titles that have one (see the table below); in any other it does nothing.
+// In apkenv it also gives stdio streams buffers bionic's macros can read (see
+// s_bionic_stdio).
 //
 // A fix is made only when every check passes: the binary has the name in the
 // table, the address lies in its executable segment, and the words around it
@@ -12,8 +14,10 @@
 //   PDK_TITLEFIX_DEBUG=1  say what is fixed or why not
 
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <errno.h>
 #include <link.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +44,16 @@ static uint32_t apkenv_call_object(uintptr_t base);
 // up (SIGSEGV in swrast_dri or libLLVM, at a different place each time). The + 16 in Prime
 // (0x254980) is made + 4 MB: the stack is allocated and used that much larger.
 //
+// UNO (Gameloft): setApplicationPath (0x11b064) keeps the directory of
+// argv[0] with a slash: it finds the last '/', at i, takes new char[i + 1],
+// copies the i bytes before it and appends "/" with its NUL, which is the
+// (i + 2)th byte. That NUL lands on the size of the heap chunk after the
+// block. Where the block happened to be followed by a chunk whose size has a
+// zero low byte, nothing showed. Under hwgl the libraries allocate
+// differently before main, the next chunk is malloc's top with size 0x...d1,
+// and the next heap growth aborted the title at once ("malloc assertion
+// failure in sysmalloc"). The + 1 (0x11b0c4) is made + 2.
+//
 // RoboCop (com.apkenv.robocop) runs on the apkenv build in its package, whose
 // fake JNI makes a string a block of one word, the text's address, as it
 // makes a class. Its objects are { class, 0, 'JBOU', 0 }, and its
@@ -65,6 +79,13 @@ static const struct titlefix s_table[] = {
         { 0xe5920010, 0xe3500000, 0x01a00004, 0x05820010, 0xe59d3004, 0xe2800010, 0xe5830010, 0xeb003213 },
         8, 5, 0xe2800501,
         "a task's stack 4 MB larger (add r0, r0, #0x400000)",
+        NULL,
+    },
+    {
+        "Uno", 0x11b0b0,
+        { 0xe1a03c03, 0xe1a03c43, 0xe353002f, 0x1afffff4, 0xe51b3010, 0xe2833001, 0xe1a00003, 0xeb000b5d },
+        8, 5, 0xe2833002,
+        "room for the NUL after the application path's slash (add r3, r3, #2)",
         NULL,
     },
     {
@@ -156,11 +177,16 @@ static uint32_t apkenv_call_object(uintptr_t base)
 // does not end with a NUL, and cuts at the last '/' strrchr finds: past the
 // path when the buffer held one already, and the game looked for
 // clockwork.exe/clockwork.big, failed its OnInit and died in OnFree (SIGSEGV
-// at 0xcae0). Their mallocs are given zeroed, as calloc's, from the start of
-// main on; any other title's are malloc's own.
+// at 0xcae0). UNO (Gameloft): the CGame constructor leaves the current game
+// state (+0xd14) unset, and CGame::Update reads through it unless it is NULL;
+// its 3380 bytes come from malloc, and under hwgl they had been an image the
+// title freed before: SIGSEGV at 0x2c324 reading the state at 0x98c700, the
+// pixels' bytes. Their mallocs are given zeroed, as calloc's, from the start
+// of main on; any other title's are malloc's own.
 static const char *const s_zero_heap[] = {
     "clockwork.exe",
     "dungeonhunter",
+    "Uno",
 };
 
 static int s_zeroed;
@@ -191,6 +217,172 @@ void *titlefix_malloc(size_t n)
 #ifndef TITLEFIX_NO_MALLOC
 __attribute__((visibility("default"), alias("titlefix_malloc"))) void *malloc(size_t n);
 #endif
+
+// apkenv hands an Android game glibc's FILE for bionic's. Games built with
+// an old NDK test a stream with bionic's macros, which read the stream's
+// flags inline: ferror is (fp->_flags & 0x40) and feof (fp->_flags & 0x20),
+// _flags a short at offset 12. In glibc's FILE on 32-bit ARM that is the low
+// half of _IO_read_base, the stream's buffer, which malloc places where it
+// may. Fruit Ninja's libzip opens the game's own APK, reads its central
+// directory and asks ferror: with the buffer at ...e560 the answer was yes,
+// zip_open failed with ZIP_ER_READ, the game counted -1 entries and asked
+// new[] for 0xfffffff4 bytes: std::bad_alloc in Init(), in either GL mode.
+// It had worked while the buffer happened to fall elsewhere. In apkenv every
+// stream opened gets a buffer aligned to 128 bytes, so the bits the macros
+// test (and clearerr's macro clears) are 0; fclose frees it.
+#define BIONIC_STDIO_ALIGN 128
+#define BIONIC_STDIO_BUF 8192
+
+struct stdio_buf {
+    FILE *fp;
+    void *buf;
+};
+
+static int s_bionic_stdio;
+static pthread_mutex_t s_bufs_mtx = PTHREAD_MUTEX_INITIALIZER;
+static struct stdio_buf *s_bufs;
+static size_t s_nbufs, s_capbufs;
+
+void titlefix_bionic_stdio(int on)
+{
+    __atomic_store_n(&s_bionic_stdio, on, __ATOMIC_RELAXED);
+}
+
+int titlefix_bionic_stdio_wanted(const char *exe)
+{
+    return exe && strcmp(exe, "apkenv") == 0;
+}
+
+static void *next_fn(const char *name)
+{
+    return dlsym(RTLD_NEXT, name);
+}
+
+// How many streams hold a buffer from here. For the tests.
+size_t titlefix_bionic_stdio_streams(void)
+{
+    pthread_mutex_lock(&s_bufs_mtx);
+    const size_t n = s_nbufs;
+    pthread_mutex_unlock(&s_bufs_mtx);
+    return n;
+}
+
+// A stream just opened: its buffer from here, or the one it had before
+// freopen.
+static FILE *bionic_stream(FILE *fp)
+{
+    if (!fp || !__atomic_load_n(&s_bionic_stdio, __ATOMIC_RELAXED))
+        return fp;
+    void *buf = NULL;
+    pthread_mutex_lock(&s_bufs_mtx);
+    for (size_t i = 0; i < s_nbufs; i++)
+        if (s_bufs[i].fp == fp)
+            buf = s_bufs[i].buf;
+    if (!buf) {
+        if (s_nbufs == s_capbufs) {
+            const size_t cap = s_capbufs ? 2 * s_capbufs : 16;
+            struct stdio_buf *more = realloc(s_bufs, cap * sizeof(*more));
+            if (!more) {
+                pthread_mutex_unlock(&s_bufs_mtx);
+                return fp;
+            }
+            s_bufs = more;
+            s_capbufs = cap;
+        }
+        if (posix_memalign(&buf, BIONIC_STDIO_ALIGN, BIONIC_STDIO_BUF) != 0) {
+            pthread_mutex_unlock(&s_bufs_mtx);
+            return fp;
+        }
+        s_bufs[s_nbufs].fp = fp;
+        s_bufs[s_nbufs].buf = buf;
+        s_nbufs++;
+    }
+    pthread_mutex_unlock(&s_bufs_mtx);
+    setvbuf(fp, buf, _IOFBF, BIONIC_STDIO_BUF);
+    return fp;
+}
+
+// The buffer a stream had, taken out of the list.
+static void *bionic_stream_gone(const FILE *fp)
+{
+    void *buf = NULL;
+    pthread_mutex_lock(&s_bufs_mtx);
+    for (size_t i = 0; i < s_nbufs; i++)
+        if (s_bufs[i].fp == fp) {
+            buf = s_bufs[i].buf;
+            s_bufs[i] = s_bufs[--s_nbufs];
+            break;
+        }
+    pthread_mutex_unlock(&s_bufs_mtx);
+    return buf;
+}
+
+#define NEXT_STDIO(type, var, name) \
+    static type var; \
+    if (!var) { void *s_ = next_fn(name); memcpy(&var, &s_, sizeof(var)); } \
+    if (!var) { errno = ENOSYS; return NULL; }
+
+typedef FILE *(*fopen_fn)(const char *, const char *);
+typedef FILE *(*fdopen_fn)(int, const char *);
+typedef FILE *(*freopen_fn)(const char *, const char *, FILE *);
+typedef FILE *(*tmpfile_fn)(void);
+typedef int (*fclose_fn)(FILE *);
+
+// Under their C names through asm labels: with _FILE_OFFSET_BITS=64 the
+// headers rename fopen to fopen64.
+__attribute__((visibility("default"))) FILE *titlefix_fopen(const char *path, const char *mode) __asm__("fopen");
+__attribute__((visibility("default"))) FILE *titlefix_fopen64(const char *path, const char *mode) __asm__("fopen64");
+__attribute__((visibility("default"))) FILE *titlefix_fdopen(int fd, const char *mode) __asm__("fdopen");
+__attribute__((visibility("default"))) FILE *titlefix_freopen(const char *path, const char *mode, FILE *fp) __asm__("freopen");
+__attribute__((visibility("default"))) FILE *titlefix_tmpfile(void) __asm__("tmpfile");
+__attribute__((visibility("default"))) int titlefix_fclose(FILE *fp) __asm__("fclose");
+
+FILE *titlefix_fopen(const char *path, const char *mode)
+{
+    NEXT_STDIO(fopen_fn, real, "fopen");
+    return bionic_stream(real(path, mode));
+}
+
+FILE *titlefix_fopen64(const char *path, const char *mode)
+{
+    NEXT_STDIO(fopen_fn, real, "fopen64");
+    return bionic_stream(real(path, mode));
+}
+
+FILE *titlefix_fdopen(int fd, const char *mode)
+{
+    NEXT_STDIO(fdopen_fn, real, "fdopen");
+    return bionic_stream(real(fd, mode));
+}
+
+FILE *titlefix_freopen(const char *path, const char *mode, FILE *fp)
+{
+    NEXT_STDIO(freopen_fn, real, "freopen");
+    return bionic_stream(real(path, mode, fp));
+}
+
+FILE *titlefix_tmpfile(void)
+{
+    NEXT_STDIO(tmpfile_fn, real, "tmpfile");
+    return bionic_stream(real());
+}
+
+int titlefix_fclose(FILE *fp)
+{
+    static fclose_fn real;
+    if (!real) {
+        void *s_ = next_fn("fclose");
+        memcpy(&real, &s_, sizeof(real));
+    }
+    if (!real) {
+        errno = ENOSYS;
+        return EOF;
+    }
+    void *buf = fp ? bionic_stream_gone(fp) : NULL;
+    const int r = real(fp);
+    free(buf);
+    return r;
+}
 
 static int debug(void)
 {
@@ -324,6 +516,11 @@ static void titlefix_init(void)
     titlefix_apply(s_table, n, exe, m.base, m.segs, m.nsegs);
     if (strcmp(name, exe) != 0)
         titlefix_apply(s_table, n, name, m.base, m.segs, m.nsegs);
+    if (titlefix_bionic_stdio_wanted(exe) || titlefix_bionic_stdio_wanted(name)) {
+        titlefix_bionic_stdio(1);
+        if (debug())
+            fprintf(stderr, "[titlefix] %s: stdio buffers aligned for bionic's macros\n", name);
+    }
     if (titlefix_zero_heap(exe) || titlefix_zero_heap(name)) {
         titlefix_zero_malloc(1);
         if (debug())

@@ -9,42 +9,66 @@ Everything a PDK app needs that differs from a normal native app is set by
 pdk-run <app-dir> <main-binary-relative-to-app-dir> [args...]
 ```
 
-It:
+On a LuneOS device SAM starts every app whose `appinfo.json` says `"type":
+"pdk"` or `"game"` through it (the path is SAM's `PdkRunnerPath` setting).
+`pdk-hybridd` starts the plugins of hybrid web apps the same way
+([hybrid.md](hybrid.md)).
+
+In order, it:
 
 1. sources `<app-dir>/pdk.env` with `set -a`, so per-app overrides are exported
 2. creates the `/vfs` jail symlink if the app ships a `vfs/` directory
-3. `cd`s to the binary's own directory — games load assets relative to cwd
-4. applies screen-size and llvmpipe-thread defaults
-5. `exec`s the binary under `qemu-arm -L /opt/pdk/sysroot` with the Wayland,
-   PulseAudio and GL environment set
+3. resolves a shell-script main that only `exec`s an ELF beside it (EA's
+   Worms `start.sh`) to that ELF, since the armel loader cannot run a script
+4. `cd`s to the binary's own directory: games load assets relative to cwd
+5. drops SAM's own keys from the launch-parameter JSON in `argv[1]`, which
+   titles would otherwise read as theirs
+6. takes the screen size from the connected DRM panel (1024×768 if none),
+   and picks GL: Mesa 26 from `usr/lib/mesa26` when the sysroot has it,
+   else the GPU through the sysroot's Mesa where there is a render node,
+   else llvmpipe
+7. runs the title in one of two ways:
+   * **natively** on ARMv7, and on arm64 when the kernel runs 32-bit code
+     (it probes the 32-bit loader rather than trusting `uname -m`). If
+     `/lib/ld-linux.so.3` is the sysroot's loader it `exec`s the binary
+     itself; otherwise it runs it as `ld-linux.so.3 --library-path ... ./game`,
+     with `libselfexe.so` preloaded so `/proc/self/exe` still names the game.
+     `libvfpvec.so` is preloaded too; it runs VFP short-vector routines in
+     software only where the CPU dropped short vectors (ARMv8 cores).
+   * **under `qemu-arm -L <sysroot>`** everywhere else (the x86-64 emulator,
+     a workstation), or when `PDK_QEMU=1`.
 
 `set -a` matters. `qemu-arm` only forwards the *real* environment, so a shell
 variable that is set but not exported never reaches the guest.
 
 ## Installing applications
 
+On a device, install the IPK like any other app: through `appinstalld`
+(Preware, or `luna-send` to
+`com.webos.appInstallService/install`). `appinstalld` sets the executable bits
+webOS IPKs declare in `package.properties` and runs the package's
+post-install script. Nothing about the package is rewritten.
+
+For development without an image that has the runtime, there is still
+
 ```sh
 tools/install-games.sh <target-host> <ipk-or-directory>...
 ```
 
-For each IPK it extracts the package, restores the executable bit, rewrites
-`appinfo.json` and installs it where `sam` will find it.
+which unpacks over ssh, restores the executable bit, and rewrites
+`appinfo.json` to `"type": "native"` with a `pdk-launch` wrapper as main.
+That rewrite dates from before SAM learned `"pdk"`/`"game"`. The script
+writes to the filesystem directly and **bypasses `appinstalld` entirely**, so it
+validates nothing about the install service, and `sam` needs a restart to
+notice what it installed.
 
-Three things this handles that are easy to get wrong:
+Two traps if you unpack by hand instead:
 
 * **webOS IPKs set the executable bit through `package.properties`
   (`filemode.755`), not through tar metadata.** Extract one by hand and the main
-  binary lands as `0644`, so the app simply never starts.
-* `appinfo.json` is rewritten to `"type": "native"` with `"main": "pdk-launch"`,
-  a small wrapper that calls `pdk-run`. LuneOS `sam` has no `"pdk"` or `"game"`
-  handler.
-* Apps go to **`/usr/palm/applications`**, not `/media/cryptofs/apps/usr/palm/applications` —
-  this `sam` does not scan the latter.
-
-`sam` needs a restart to notice newly installed applications.
-
-> This script writes to the filesystem directly and **bypasses `appinstalld2`
-> entirely**. Nothing about it validates the install service.
+  binary lands as `0644`, so the app never starts.
+* Apps go to **`/usr/palm/applications`**, not
+  `/media/cryptofs/apps/usr/palm/applications`.
 
 ## Running by hand
 
@@ -60,7 +84,9 @@ qemu-arm-static -L $SYSROOT \
     ./thegame
 ```
 
-SDL2 2.0.14 speaks `xdg_shell` as well as `wl_shell`, so GNOME and KDE both work.
+Any compositor that offers `xdg_wm_base` works: GNOME, KDE, and
+luna-surfacemanager since it advertises it (see
+[architecture.md](architecture.md#the-wayland-shell-was-a-pin-now-fixed)).
 The jail can live inside the sysroot rather than at `/`, needing no root, because
 qemu-user tries `<sysroot>/<path>` before `<path>`:
 
@@ -110,8 +136,8 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 
 | variable | default | effect |
 |---|---|---|
-| `PDK_SCREEN_WIDTH` | 1024 | reported and requested display width |
-| `PDK_SCREEN_HEIGHT` | 768 | reported and requested display height |
+| `PDK_SCREEN_WIDTH` | panel, else 1024 | reported and requested display width; `pdk-run` reads the connected DRM panel's mode |
+| `PDK_SCREEN_HEIGHT` | panel, else 768 | reported and requested display height |
 | `PDK_SCREEN_DPI` | 132 | value returned by `PDL_GetScreenMetrics` |
 | `PDK_NO_CLAMP` | unset | do not clamp oversized `SetVideoMode` requests |
 | `PDK_ALLOW_RESIZE` | unset | deliver `SDL_VIDEORESIZE` instead of dropping it |
@@ -129,7 +155,8 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 | `PDK_GLES_VERSION` | auto | force ES `1` or `2` instead of probing for `glOrthof` |
 | `PDK_NO_GLES` | unset | do not request an ES profile — leaves desktop GL |
 | `LP_NUM_THREADS` | 4 | llvmpipe rasteriser threads. **Always pin this** under emulation |
-| `LIBGL_ALWAYS_SOFTWARE` | 1 | set by `pdk-run` |
+| `PDK_SOFTWARE_GL` | unset | `1`: ignore Mesa 26 and the GPU, render with llvmpipe |
+| `LIBGL_ALWAYS_SOFTWARE` | by `pdk-run` | `0` when Mesa 26 or a render node with a usable sysroot driver is there, else `1` |
 | `EGL_PLATFORM` | unset | `surfaceless` skips Mesa's DRI2/X11 probing |
 
 ### Audio
@@ -152,6 +179,14 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 |---|---|---|
 | `PDL_HYBRID_FD` | unset | set by `pdk-hybridd`: the plugin's socket to its page. With it, `pdk-run` takes no launch JSON and defaults `SDL_VIDEODRIVER` to `dummy`. See [hybrid.md](hybrid.md) |
 | `PDK_SYSV_SHM` | unset | emulate `shmget`/`shmat`/`shmdt`/`shmctl` in `/dev/shm` when the kernel has no SysV IPC. `pdk-run` sets it for Advanced Chess. See [hybrid.md](hybrid.md) |
+
+### Execution
+
+| variable | default | effect |
+|---|---|---|
+| `PDK_QEMU` | unset | run under `qemu-arm` even where native execution is possible; per app in `pdk.env` for titles that fail natively |
+| `PDK_VFPVEC` | on | `0`: do not preload `libvfpvec.so` when running natively |
+| `PDK_SELFEXE` | on | `0`: do not preload `libselfexe.so` when starting through the loader |
 
 ### Debugging
 

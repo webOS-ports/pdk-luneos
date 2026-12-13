@@ -60,4 +60,10 @@ int titlefix_zero_heap(const char *exe);
 void titlefix_zero_malloc(int on);
 void *titlefix_malloc(size_t n);
 
+// Whether a binary of that name gets stdio buffers bionic's macros can read
+// (apkenv); turn that on or off.
+int titlefix_bionic_stdio_wanted(const char *exe);
+void titlefix_bionic_stdio(int on);
+size_t titlefix_bionic_stdio_streams(void);
+
 #endif
