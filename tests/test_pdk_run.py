@@ -665,7 +665,7 @@ class AndroidFolderTitle(NotApkenvTitle):
     ANDROID = True
 
 
-class NativeLaunch(unittest.TestCase):
+class NativeBase(unittest.TestCase):
     """A launch on the native path (uname says aarch64), through a loader that
     prints its arguments and what libselfexe is told."""
 
@@ -715,6 +715,8 @@ class NativeLaunch(unittest.TestCase):
             with self.subTest(shell=sh[0]):
                 self.assertEqual(self.shown(sh, extra), want)
 
+
+class NativeLaunch(NativeBase):
     def test_through_the_loader_the_title_is_named(self):
         self.each({"LD_PRELOAD": self.selfexe,
                    "PDK_SELF_EXE": os.path.join(self.app, "game"),
@@ -736,6 +738,77 @@ class NativeLaunch(unittest.TestCase):
     def test_not_when_turned_off(self):
         self.each({"LD_PRELOAD": "", "PDK_SELF_EXE": "", "PDK_SELF_LOADER": ""},
                   extra={"PDK_SELFEXE": "0"})
+
+
+class HwglHelper(NativeBase):
+    """PDK_HWGL=1 on the native path: where pdk-run finds pdk-hwgl."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.lib, "hwgl"))
+        self.libexec = os.path.join(self.tmp, "libexec")
+        os.makedirs(self.libexec)
+        with open(self.loader, "a") as f:
+            f.write('printf "PDK_HWGL_HELPER=%s\\nLD_LIBRARY_PATH=%s\\n" '
+                    '"$PDK_HWGL_HELPER" "$LD_LIBRARY_PATH"\n')
+
+    def helper(self, where, mode=0o755):
+        path = os.path.join(where, "pdk-hwgl")
+        open(path, "w").close()
+        os.chmod(path, mode)
+        return path
+
+    def found(self, extra=None):
+        """The helper pdk-run gives the title, and whether hwgl's libraries
+        come first, the same in each shell."""
+        env = {"PDK_HWGL": "1", "PDK_LIBEXEC": self.libexec, "PDK_HWGL_HELPER": ""}
+        env.update(extra or {})
+        out = set()
+        self.assertTrue(self.NATIVE_SHELLS)
+        for sh in self.NATIVE_SHELLS:
+            v = self.shown(sh, env)
+            out.add((v["PDK_HWGL_HELPER"],
+                     v["LD_LIBRARY_PATH"].startswith(os.path.join(self.lib, "hwgl") + ":")))
+        self.assertEqual(len(out), 1, out)
+        return out.pop()
+
+    def test_the_images_helper(self):
+        h = self.helper(self.libexec)
+        self.assertEqual(self.found(), (h, True))
+
+    def test_one_beside_pdk_run_first(self):
+        self.helper(self.libexec)
+        h = self.helper(self.tmp)
+        self.assertEqual(self.found(), (h, True))
+
+    def test_named_one_first(self):
+        self.helper(self.tmp)
+        self.helper(self.libexec)
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        h = self.helper(other)
+        self.assertEqual(self.found({"PDK_HWGL_HELPER": h}), (h, True))
+
+    def test_named_one_missing_turns_it_off(self):
+        self.helper(self.libexec)
+        none = os.path.join(self.tmp, "none")
+        self.assertEqual(self.found({"PDK_HWGL_HELPER": none}), (none, False))
+
+    def test_none_turns_it_off(self):
+        self.assertEqual(self.found(), ("", False))
+
+    def test_not_executable_is_none(self):
+        self.helper(self.libexec, 0o644)
+        self.assertEqual(self.found(), ("", False))
+
+    def test_not_executable_beside_pdk_run_passed_over(self):
+        self.helper(self.tmp, 0o644)
+        h = self.helper(self.libexec)
+        self.assertEqual(self.found(), (h, True))
+
+    def test_off_unless_asked(self):
+        self.helper(self.libexec)
+        self.assertEqual(self.found({"PDK_HWGL": ""}), ("", False))
 
 
 if __name__ == "__main__":
