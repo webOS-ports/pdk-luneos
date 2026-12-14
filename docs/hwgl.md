@@ -134,9 +134,11 @@ make pdk-hwgl HWGL_CC="<the device's compiler> --sysroot=<its sysroot>"
 make test-hwgl             # both ends on the build host's EGL (see below)
 ```
 
-Copy `build/pdk-hwgl` to `/opt/pdk/pdk-hwgl`; `make install` and `make dist`
-carry `usr/lib/hwgl`. Neither the installer's download nor a recipe carries the
-helper yet. Then:
+`make install` and `make dist` carry `usr/lib/hwgl`. The helper is not in the
+armel download: LuneOS's `pdk-installer` recipe builds it for the device and
+installs it as `/usr/libexec/pdk/pdk-hwgl`, outside `/opt/pdk`, which the
+installer replaces whole. By hand, copy `build/pdk-hwgl` to `/opt/pdk/pdk-hwgl`;
+`pdk-run` takes that one first. Then:
 
 ```
 PDK_HWGL=1 /opt/pdk/pdk-run <app dir> <binary>
@@ -173,7 +175,8 @@ armel against `$(OUT)/hwgl/libhwgl.so` and start it with the sysroot's
 | variable | effect |
 |---|---|
 | `PDK_HWGL=1` | use hwgl (pdk-run) |
-| `PDK_HWGL_HELPER` | the helper's path (pdk-run sets `/opt/pdk/pdk-hwgl`) |
+| `PDK_HWGL_HELPER` | the helper's path (pdk-run sets `/opt/pdk/pdk-hwgl`, else `/usr/libexec/pdk/pdk-hwgl`, whichever is there) |
+| `PDK_LIBEXEC` | where pdk-run looks for the image's helper (default `/usr/libexec/pdk`) |
 | `PDK_HWGL_SWAP_INTERVAL=n` | in place of the title's own `eglSwapInterval`: above 0, each swap waits for the compositor's frame callback (the display's rate); 0 does not wait |
 | `PDK_HWGL_SHM=1` | frames through `wl_shm`, not gralloc |
 | `PDK_HWGL_EGL_PLATFORM` | `EGL_PLATFORM` for the helper (default `null`; `surfaceless` for Mesa) |

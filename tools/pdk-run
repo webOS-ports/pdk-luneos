@@ -54,6 +54,9 @@ if [ "$1" = --launch-args ]; then launch_args "$2"; exit 0; fi
 
 PDK=${PDK_PREFIX:-/opt/pdk}
 SYSROOT=${PDK_SYSROOT:-$PDK/sysroot}
+# What an image brings itself: pdk-installer replaces $PDK whole at each
+# install, so the helpers it builds for the device live here instead.
+LIBEXEC=${PDK_LIBEXEC:-/usr/libexec/pdk}
 APPDIR="$1"
 BIN="$2"
 shift 2 2>/dev/null || true   # anything left is for the game itself
@@ -509,10 +512,17 @@ case "$NATIVE_OK" in
         # the GL shims (libGLES_CM, libgles2frame) find GL with
         # dlsym(RTLD_NEXT), which then missed libhwgl: Blades of Fury and the
         # other Gameloft and Glu titles lost their frame and drew at 8 fps.
+        # The helper: PDK_HWGL_HELPER, else pdk-hwgl beside pdk-run (copied
+        # there by hand), else the image's, which pdk-installer builds.
         HWGL_PRELOAD=
-        if [ "$PDK_HWGL" = 1 ] && [ -d "$SYSROOT/usr/lib/hwgl" ] && [ -x "$PDK/pdk-hwgl" ]; then
+        HWGL_HELPER=$PDK_HWGL_HELPER
+        [ -n "$HWGL_HELPER" ] || for h in "$PDK/pdk-hwgl" "$LIBEXEC/pdk-hwgl"; do
+            [ -x "$h" ] && { HWGL_HELPER=$h; break; }
+        done
+        if [ "$PDK_HWGL" = 1 ] && [ -d "$SYSROOT/usr/lib/hwgl" ] && [ -n "$HWGL_HELPER" ] && \
+                [ -x "$HWGL_HELPER" ]; then
             SYSLIBS="$SYSROOT/usr/lib/hwgl:$SYSLIBS"
-            export PDK_HWGL_HELPER="${PDK_HWGL_HELPER:-$PDK/pdk-hwgl}"
+            export PDK_HWGL_HELPER="$HWGL_HELPER"
             [ "$PDK_HWGL_PRELOAD" = 1 ] && for f in libhwgl.so libEGL.so.1 libGLESv2.so.2 libGLESv1_CM.so.1; do
                 [ -f "$SYSROOT/usr/lib/hwgl/$f" ] && \
                     HWGL_PRELOAD="$HWGL_PRELOAD${HWGL_PRELOAD:+:}$SYSROOT/usr/lib/hwgl/$f"
