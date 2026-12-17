@@ -16,18 +16,40 @@
 // the bottom left).
 struct present_rect {
     int x, y, w, h;
-    int rotated;    // the frame is turned a quarter: its top at the drawable's right
+    int rotated;    // 0 upright; turned a quarter, its top at the drawable's
+                    // right (PRESENT_TOP_RIGHT) or at its left (PRESENT_TOP_LEFT)
 };
+
+#define PRESENT_TOP_RIGHT 1
+#define PRESENT_TOP_LEFT  3
 
 // Fit a mw x mh frame into a dw x dh drawable at one scale for both axes,
 // centred, the rest left as bars. With may_rotate, a landscape frame on a
 // portrait drawable is turned a quarter (top to the right), so it fills the
 // drawable's height instead of a band across it. That is the way the phone
 // titles turn their own picture in an upright frame, and the way a Pre was
-// held: gesture area on the right. r->w and r->h are then the turned frame's
-// size on the drawable. Returns 0, or -1 for a size that is not
-// positive (r untouched).
+// held: gesture area on the right. A portrait frame on a landscape drawable
+// is turned too, top to the right (present_fit_hint, with no orientation).
+// r->w and r->h are then the turned frame's size on the drawable. Returns 0,
+// or -1 for a size that is not positive (r untouched).
 PRESENT_API int present_fit(int mw, int mh, int dw, int dh, int may_rotate, struct present_rect *r);
+
+// present_fit, told also how the title says it is held: its PDL_SetOrientation
+// (PDL_ORIENTATION_0..270: the action button below, left of, above or right of
+// the screen), or -1 for none. With may_rotate, a frame is turned a quarter
+// where its shape and the drawable's differ, as webOS did for a title on
+// another device (libnapp's NApp_FitRectOnDisplay): a landscape frame on a
+// portrait drawable (top to the right, as above) and a portrait frame on a
+// landscape one, as the TouchPad showed a Pre title. A portrait frame is also
+// turned on a square drawable when the title holds the device on its side
+// (90 or 270): Brothers In Arms draws its landscape picture turned in an
+// upright 320x480 frame, which no webOS device was square enough to need. A
+// portrait frame turns its top to the right, or to the left for a title held
+// with the button to the right (270), so that its picture comes out upright:
+// held so, the device's top is on the user's left, and the frame's right edge
+// is up (Brothers In Arms, seen on the Q25).
+PRESENT_API int present_fit_hint(int mw, int mh, int dw, int dh, int may_rotate, int orientation,
+                                 struct present_rect *r);
 
 // Map a point in window coordinates (origin at the top left, as SDL gives
 // touches) on a drawable dh pixels high to the frame's own coordinates (origin

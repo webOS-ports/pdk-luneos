@@ -151,6 +151,26 @@ static void axes_scale_and_sign(void)
     CHECK(accel_axis(&flat, 2, 0) == 32767);
 }
 
+// A reading turned with a picture turned a quarter on the card.
+static void reading_turned(void)
+{
+    struct accel_xyz r = { 1, 2, 3 };
+    accel_turn(&r, 1);                                  // top to the right
+    CHECK(r.x == -2 && r.y == 1 && r.z == 3);
+    r = (struct accel_xyz){ 1, 2, 3 };
+    accel_turn(&r, 3);                                  // top to the left
+    CHECK(r.x == 2 && r.y == -1 && r.z == 3);
+    accel_turn(&r, 1);                                  // and back
+    CHECK(r.x == 1 && r.y == 2 && r.z == 3);
+    for (int t = -1; t <= 4; t++) {                     // anything else: as it is
+        if (t == 1 || t == 3)
+            continue;
+        r = (struct accel_xyz){ 1, 2, 3 };
+        accel_turn(&r, t);
+        CHECK(r.x == 1 && r.y == 2 && r.z == 3);
+    }
+}
+
 static void axes_flipped(void)
 {
     const struct accel_xyz r = { 250, 250, 250 };
@@ -471,6 +491,7 @@ int main(void)
     bad += run("a count no sensord sends", stream_absurd_count);
     bad += run("axes scaled as Palm's, y negated", axes_scale_and_sign);
     bad += run("axes flipped", axes_flipped);
+    bad += run("a reading turned with the picture", reading_turned);
     bad += run("axes clamped and truncated", axes_clamped_and_truncated);
     bad += run("flip letters", flip_letters);
     bad += run("a session reads sensord", session_reads_sensord);

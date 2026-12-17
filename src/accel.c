@@ -125,6 +125,21 @@ short accel_axis(const struct accel_xyz *r, int axis, unsigned flips)
     return (short)v;                        // toward zero, as Palm's
 }
 
+void accel_turn(struct accel_xyz *r, int turn)
+{
+    // sensorfw's x runs to the device's right and y up. Top to the right, the
+    // picture's up is the device's right and its right the device's down; top
+    // to the left, its up is the device's left and its right the device's up.
+    const float x = r->x, y = r->y;
+    if (turn == 1) {
+        r->x = -y;
+        r->y = x;
+    } else if (turn == 3) {
+        r->x = y;
+        r->y = -x;
+    }
+}
+
 // ------------------------------------------------------------------ D-Bus
 
 #ifndef ACCEL_DBUS_LIB

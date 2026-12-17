@@ -65,9 +65,9 @@ $(OUT)/libpdl.so: src/libpdl.c src/present_geom.c src/present_geom.h src/pmlog_l
 # calls with dlsym(RTLD_NEXT), so --as-needed would drop it.
 $(OUT)/libSDL-1.2.so.0: src/sdl_webos_shim.c src/present_geom.c src/present_geom.h src/palm_glattr.c src/palm_glattr.h \
                         src/accel.c src/accel.h src/swframe.c src/swframe.h src/hugepages.c src/sdl_rwops.c \
-                        src/deadhosts.c | $(OUT)
+                        src/deadhosts.c src/card_fullscreen.c src/card_fullscreen.h | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -shared -Wl,-soname,libSDL-1.2.so.0 -o $@ src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c \
-	    src/accel.c src/swframe.c src/hugepages.c src/sdl_rwops.c src/deadhosts.c -L$(SYSROOT)/usr/lib \
+	    src/accel.c src/swframe.c src/hugepages.c src/sdl_rwops.c src/deadhosts.c src/card_fullscreen.c -L$(SYSROOT)/usr/lib \
 	    -Wl,--no-as-needed -l:libSDL12compat.so.0 -Wl,--as-needed -ldl -pthread
 
 # --- minimal EGL/GLES2 probe (no SDL involved) ----------------------------
@@ -259,7 +259,8 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
-test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_palm_glattr \
+test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_card_fullscreen \
+      $(OUT)/test_palm_glattr \
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
       $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages \
       $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local \
@@ -272,6 +273,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_texdecode
 	$(OUT)/test_glsl_fixup
 	$(OUT)/test_present_geom
+	$(OUT)/test_card_fullscreen
 	$(OUT)/test_palm_glattr
 	$(OUT)/test_sdl_shim
 	$(OUT)/test_sdl_shim_local
@@ -313,7 +315,7 @@ $(OUT)/gles2test/libgles2frame.so: src/gles2_frame.c src/present_geom.c src/pres
 	    src/gles2_frame.c src/present_geom.c src/texdecode.c src/glsl_fixup.c -ldl
 
 $(OUT)/test_gles2_frame: tests/test_gles2_frame.c $(OUT)/gles2test/libgles2frame.so
-	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_gles2_frame.c \
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_gles2_frame.c \
 	    -Wl,--no-as-needed $(OUT)/gles2test/libgles2frame.so $$(pkg-config --libs glesv2 egl) \
 	    -Wl,-rpath,$(abspath $(OUT)/gles2test)
 
@@ -404,6 +406,9 @@ qemu-test: $(OUT)/vfpvec_qemu $(OUT)/libvfpvec.so
 $(OUT)/test_swframe: tests/test_swframe.c src/swframe.c src/swframe.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_swframe.c src/swframe.c
 
+$(OUT)/test_card_fullscreen: tests/test_card_fullscreen.c src/card_fullscreen.c src/card_fullscreen.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_card_fullscreen.c src/card_fullscreen.c -ldl
+
 $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_present_geom.c src/present_geom.c
 
@@ -445,11 +450,13 @@ $(OUT)/shimtest/libSDL2-2.0.so.0: tests/sdl2_stub.c | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -fPIC -shared -pthread -Wl,-soname,libSDL2-2.0.so.0 -o $@ $<
 
 $(OUT)/shimtest/libsdlshim.so: src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c src/swframe.c \
-                               src/present_geom.h src/palm_glattr.h src/accel.h src/swframe.h | $(OUT)
+                               src/present_geom.h src/palm_glattr.h src/accel.h src/swframe.h \
+                               src/card_fullscreen.c src/card_fullscreen.h | $(OUT)
 	mkdir -p $(OUT)/shimtest
 	$(HOSTCC) -O1 -g -Wall -Wextra -Wno-unused-parameter -fPIC -shared -Wl,-soname,libsdlshim.so -o $@ \
 	    -DACCEL_DBUS_LIB='"$(abspath $(OUT))/acceltest/libdbus-1.so.3"' \
-	    src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c src/swframe.c -ldl -pthread
+	    src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c src/swframe.c \
+	    src/card_fullscreen.c -ldl -pthread
 
 # src/accel.c in front of a stub libdbus, by its path so no real one is taken.
 $(OUT)/acceltest/libdbus-1.so.3: tests/dbus_stub.c | $(OUT)
@@ -477,11 +484,11 @@ $(OUT)/shimtest/gl1local/libGLES_CM.so: tests/gl1_local_stub.c | $(OUT)
 # sdl12-compat stub its own dependency, by a program that links SDL2.
 $(OUT)/shimtest/local/libsdlshim.so: src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c \
                                      src/swframe.c src/present_geom.h src/palm_glattr.h src/accel.h src/swframe.h \
-                                     $(OUT)/shimtest/libsdl12stub.so
+                                     src/card_fullscreen.c src/card_fullscreen.h $(OUT)/shimtest/libsdl12stub.so
 	mkdir -p $(OUT)/shimtest/local
 	$(HOSTCC) -O1 -g -Wall -Wextra -Wno-unused-parameter -fPIC -shared -Wl,-soname,libsdlshim.so -o $@ \
 	    -DACCEL_DBUS_LIB='"$(abspath $(OUT))/acceltest/libdbus-1.so.3"' \
-	    src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c src/swframe.c \
+	    src/sdl_webos_shim.c src/present_geom.c src/palm_glattr.c src/accel.c src/swframe.c src/card_fullscreen.c \
 	    -Wl,--no-as-needed $(OUT)/shimtest/libsdl12stub.so -Wl,--as-needed -ldl -pthread -Wl,-rpath,'$$ORIGIN/..'
 
 $(OUT)/test_sdl_shim_local: tests/test_sdl_shim_local.c $(OUT)/shimtest/local/libsdlshim.so \
@@ -637,7 +644,7 @@ $(OUT)/glestest/libglesshim.so: src/gles_oes_shim.c src/texdecode.c src/texdecod
 	    -L$(YOCTO_X86)/mesa/usr/lib -lEGL -ldl -Wl,--allow-shlib-undefined
 
 $(OUT)/test_gles_present: tests/test_gles_present.c $(OUT)/glestest/libglesshim.so
-	$(HOSTCC) -O1 -g -Wall -Wextra -I$(YOCTO_X86)/mesa/usr/include -o $@ tests/test_gles_present.c \
+	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -I$(YOCTO_X86)/mesa/usr/include -o $@ tests/test_gles_present.c \
 	    $(OUT)/glestest/libglesshim.so -L$(YOCTO_X86)/mesa/usr/lib -lGLESv1_CM -lEGL \
 	    -Wl,--allow-shlib-undefined
 

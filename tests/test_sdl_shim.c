@@ -92,6 +92,27 @@ int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy)
 void SDL_GL_SwapBuffers(void);
 typedef struct { uint32_t flags; void *format; int w, h; } surface_head;  // the shim's SDL_Surface
 
+// How either GLES shim's frame is turned on the card, and its size there:
+// the size only while frame_size_on, so that the other tests scale motion by
+// the display as before.
+static int frame_turn_now, frame_size_on, frame_size_w, frame_size_h;
+int pdk_gl_frame_turn(void);
+int pdk_gl_frame_turn(void) { return frame_turn_now; }
+int pdk_gl2_frame_turn(void);
+int pdk_gl2_frame_turn(void) { return frame_turn_now; }
+int pdk_gl_frame_size(int *w, int *h);
+int pdk_gl_frame_size(int *w, int *h)
+{
+    if (!frame_size_on) return 0;
+    *w = frame_size_w;
+    *h = frame_size_h;
+    return 1;
+}
+int pdk_gl2_frame_size(int *w, int *h);
+int pdk_gl2_frame_size(int *w, int *h) { return pdk_gl_frame_size(w, h); }
+int SDL_WebOsHookSetOrientation(int orientation);
+int pdk_sdl_orientation(void);
+
 // libgles2frame's upload: a copy of what it was handed, while gl2_upload_ok
 static int gl2_upload_ok = 1, gl2_uploads, gl2_up_w, gl2_up_h;
 static unsigned char gl2_up_first[4], gl2_up_last[4];   // the first and last pixels
@@ -889,6 +910,28 @@ static void tilt_flipped_on_request(void)
     CHECK(a[0] == -8192 && a[1] == 16384 && a[2] == -32768);
 }
 
+// A frame turned on the card turns the tilt with it: the title reads its own
+// screen's axes. Top to the right the picture's x is the device's -y and its y
+// the device's x; top to the left the other way. PDK_ACCEL_NO_TURN leaves them.
+static void tilt_turned_with_the_frame(void)
+{
+    unsetenv("PDK_ACCEL");
+    unsetenv("PDK_ACCEL_FLIP");
+    unsetenv("PDK_ACCEL_NO_TURN");
+    short a[3];
+    frame_turn_now = 1;
+    tilt(250, 500, -1000, a);
+    CHECK(a[0] == -16384 && a[1] == -8192 && a[2] == -32768);
+    frame_turn_now = 3;
+    tilt(250, 500, -1000, a);
+    CHECK(a[0] == 16384 && a[1] == 8192 && a[2] == -32768);
+    setenv("PDK_ACCEL_NO_TURN", "1", 1);
+    tilt(250, 500, -1000, a);
+    CHECK(a[0] == 8192 && a[1] == -16384 && a[2] == -32768);
+    unsetenv("PDK_ACCEL_NO_TURN");
+    frame_turn_now = 0;
+}
+
 static void level_without_sensor(void)
 {
     setenv("PDK_ACCEL", "0", 1);
@@ -1239,6 +1282,95 @@ static void peeped_touch_mapped(void)
     stub_peep_size = 20;
 }
 
+// A drag along a turned frame is one across the picture, scaled by the
+// picture's size on the card: a 320x480 frame turned on the card is 720 wide
+// and 480 high there. Relative mode, where xrel,yrel are sdl12-compat's.
+static void motion_turned_with_the_frame(void)
+{
+    pdkshim_mode_w = 320;
+    pdkshim_mode_h = 480;
+    pdkshim_mode_gl = 1;
+    stub_mouse_buttons = 1;
+    unsetenv("PDK_NO_INPUT_SCALE");
+    setenv("PDK_RELATIVE_MOUSE", "1", 1);
+    frame_size_on = 1;
+    frame_size_w = 720;
+    frame_size_h = 480;
+    unsigned char ev[64];
+    int x, y;
+    pointer_at(360, 300, &x, &y);
+    // top to the right: down the card is along the picture, left across it
+    frame_turn_now = 1;
+    queue_motion(30, 15);
+    CHECK(SDL_PollEvent(ev) == 1 && ev[0] == 4);
+    CHECK(rel_is(ev, 10, -20));         // 15 * 320 / 480, -30 * 480 / 720
+    // top to the left: up the card along it, right across it
+    frame_turn_now = 3;
+    queue_motion(30, 15);
+    CHECK(SDL_PollEvent(ev) == 1 && rel_is(ev, -10, 20));
+    // the shortest short turned is the longest, not itself: frame and card
+    // the same size, so nothing is scaled
+    frame_size_w = 480;
+    frame_size_h = 320;
+    frame_turn_now = 1;
+    queue_motion(0, -32768);
+    CHECK(SDL_PollEvent(ev) == 1 && rel_is(ev, -32768, 0));
+    frame_turn_now = 3;
+    queue_motion(0, -32768);
+    CHECK(SDL_PollEvent(ev) == 1 && rel_is(ev, 32767, 0));
+    queue_motion(-32768, 0);
+    CHECK(SDL_PollEvent(ev) == 1 && rel_is(ev, 0, -32768));
+    frame_turn_now = 1;
+    queue_motion(-32768, 0);
+    CHECK(SDL_PollEvent(ev) == 1 && rel_is(ev, 0, 32767));
+    frame_size_w = 720;
+    frame_size_h = 480;
+    // upright: as before, by the frame's size on the card
+    frame_turn_now = 0;
+    queue_motion(30, 15);
+    CHECK(SDL_PollEvent(ev) == 1 && rel_is(ev, 13, 15));   // 30 * 320 / 720 = 13.3
+    frame_size_on = 0;
+    unsetenv("PDK_RELATIVE_MOUSE");
+    stub_event_pending = 0;
+}
+
+// The title's PDL_SetOrientation, for the GLES shims to turn its frame by.
+static void orientation_given_to_the_frame(void)
+{
+    CHECK(pdk_sdl_orientation() == 0);  // upright until it says
+    CHECK(SDL_WebOsHookSetOrientation(3) == 0);
+    CHECK(pdk_sdl_orientation() == 3);
+    CHECK(SDL_WebOsHookSetOrientation(1) == 0);
+    CHECK(pdk_sdl_orientation() == 1);
+}
+
+// A portrait software screen on a landscape or square card gets the frame,
+// to be turned as a GL title's (the TouchPad's turn, and a title held on its
+// side on the Q25); a landscape one on a square card stays sdl12-compat's.
+static void software_frame_for_portrait_on_wide(void)
+{
+    const char *sizes[][2] = { { "1612", "720" }, { "720", "720" } };
+    for (int i = 0; i < 2; i++) {
+        stub_reset();
+        gl2_w = gl2_h = 0;
+        setenv("PDK_SCREEN_WIDTH", sizes[i][0], 1);
+        setenv("PDK_SCREEN_HEIGHT", sizes[i][1], 1);
+        unsetenv("PDK_SW_NO_FRAME");
+        CHECK(SDL_SetVideoMode(320, 480, 16, 0) != NULL);
+        CHECK((stub_mode_flags & SDL_OPENGL) && gl2_w == 320 && gl2_h == 480);
+    }
+    stub_reset();
+    gl2_w = gl2_h = 0;
+    CHECK(SDL_SetVideoMode(480, 320, 16, 0) != NULL);      // still 720x720
+    CHECK(!(stub_mode_flags & SDL_OPENGL) && gl2_w == 0);
+    stub_reset();
+    gl2_w = gl2_h = 0;
+    setenv("PDK_SW_NO_FRAME", "1", 1);
+    CHECK(SDL_SetVideoMode(320, 480, 16, 0) != NULL);
+    CHECK(!(stub_mode_flags & SDL_OPENGL) && gl2_w == 0);
+    unsetenv("PDK_SW_NO_FRAME");
+}
+
 // An upright mode, a landscape window and PDK_SW_NO_FRAME keep sdl12-compat's
 // own screen, as do GL titles and PDK_NO_GLES.
 static void software_frame_only_when_turned(void)
@@ -1431,6 +1563,11 @@ int main(void)
     failed += run("a framed software title's touch is mapped", software_touch_mapped);
     failed += run("a frame only for a landscape screen on an upright card",
                   software_frame_only_when_turned);
+    failed += run("a portrait screen on a landscape or square card gets a frame",
+                  software_frame_for_portrait_on_wide);
+    failed += run("a drag along a turned frame is one across the picture", motion_turned_with_the_frame);
+    failed += run("the tilt turns with the frame", tilt_turned_with_the_frame);
+    failed += run("the title's orientation is given to the frame", orientation_given_to_the_frame);
     failed += run("a declined frame leaves the title upright", software_frame_declined);
     failed += run("a screen stays a surface after new modes", software_screen_let_go);
     failed += run("a flip of an earlier screen is a flip of the screen now",

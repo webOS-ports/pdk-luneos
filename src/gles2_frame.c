@@ -477,6 +477,22 @@ static int drawable_size(int *w, int *h)
            gl.query_surf(dpy, surf, 0x3056 /* EGL_HEIGHT */, h) && *w > 0 && *h > 0;
 }
 
+// How the title says the device is held (PDL_SetOrientation, kept by the SDL
+// shim), or -1 without that shim: it decides the turn of a portrait frame on a
+// square card (present_fit_hint). Asked at every present, as a title may turn
+// at any time.
+static int title_orientation(void)
+{
+    static int (*get)(void);
+    static int probed;
+    if (!probed) {
+        const void *sym = dlsym(RTLD_DEFAULT, "pdk_sdl_orientation");
+        memcpy(&get, &sym, sizeof(get));
+        probed = 1;
+    }
+    return get ? get() : -1;
+}
+
 // Draw the frame onto the card. Called by the SDL shim before every swap.
 // Everything it changes is put back: the title knows nothing of this.
 void pdk_gl2_present(void);
@@ -486,7 +502,7 @@ EXPORT void pdk_gl2_present(void)
         return;
     int dw = 0, dh = 0;
     if (!drawable_size(&dw, &dh) ||
-        present_fit(off_w, off_h, dw, dh, !getenv("PDK_GL_NO_ROTATE"), &off_rect) < 0)
+        present_fit_hint(off_w, off_h, dw, dh, !getenv("PDK_GL_NO_ROTATE"), title_orientation(), &off_rect) < 0)
         return;
     off_dh = dh;
 
@@ -527,7 +543,8 @@ EXPORT void pdk_gl2_present(void)
 
     // the rectangle in normalised device coordinates, with the frame's texture
     // coordinates at each corner: drawable bottom left, bottom right, top left,
-    // top right. Turned, the frame's top is at the drawable's right.
+    // top right. Turned, the frame's top is at the drawable's right, or at its
+    // left.
     const float x0 = 2.0f * (float)off_rect.x / (float)dw - 1.0f;
     const float x1 = 2.0f * (float)(off_rect.x + off_rect.w) / (float)dw - 1.0f;
     const float y0 = 2.0f * (float)off_rect.y / (float)dh - 1.0f;
@@ -536,6 +553,8 @@ EXPORT void pdk_gl2_present(void)
                                 x0, y1, 0.0f, 1.0f,  x1, y1, 1.0f, 1.0f };
     const float turned[16] = { x0, y0, 1.0f, 0.0f,  x1, y0, 1.0f, 1.0f,
                                x0, y1, 0.0f, 0.0f,  x1, y1, 0.0f, 1.0f };
+    const float turned_left[16] = { x0, y0, 0.0f, 1.0f,  x1, y0, 0.0f, 0.0f,
+                                    x0, y1, 1.0f, 1.0f,  x1, y1, 1.0f, 0.0f };
 
     gl.bind_fb(GL_FRAMEBUFFER, 0);
     gl.viewport(0, 0, dw, dh);
@@ -545,7 +564,8 @@ EXPORT void pdk_gl2_present(void)
     gl.use(off_prog);
     gl.bind_tex(GL_TEXTURE_2D, off_tex);
     gl.bind_buffer(GL_ARRAY_BUFFER, 0);
-    gl.attrib_ptr(0, 4, GL_FLOAT, 0, 0, off_rect.rotated ? turned : upright);
+    gl.attrib_ptr(0, 4, GL_FLOAT, 0, 0, off_rect.rotated == PRESENT_TOP_LEFT ? turned_left :
+                                        off_rect.rotated ? turned : upright);
     gl.enable_attrib(0);
     gl.draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
 
@@ -604,6 +624,15 @@ EXPORT int pdk_gl2_frame_size(int *w, int *h)
     if (w) *w = off_rect.w;
     if (h) *h = off_rect.h;
     return 1;
+}
+
+// How the frame is turned on the card while presented: 0, PRESENT_TOP_RIGHT or
+// PRESENT_TOP_LEFT. For the SDL shim, which turns drags and the
+// accelerometer with it.
+int pdk_gl2_frame_turn(void);
+EXPORT int pdk_gl2_frame_turn(void)
+{
+    return off_active ? off_rect.rotated : 0;
 }
 
 // The title's framebuffer 0 is ours.

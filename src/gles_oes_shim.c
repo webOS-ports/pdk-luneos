@@ -828,11 +828,15 @@ static void draw_turned(int dw, int dh)
     const float x1 = 2.0f * (float)(off_rect.x + off_rect.w) / (float)dw - 1.0f;
     const float y0 = 2.0f * (float)off_rect.y / (float)dh - 1.0f;
     const float y1 = 2.0f * (float)(off_rect.y + off_rect.h) / (float)dh - 1.0f;
-    // frame top (v = 1) at the left edge, frame left (u = 0) at the bottom
+    // frame top (v = 1) at the right edge, frame left (u = 0) at the top
     const float vert[8] = { x0, y0, x1, y0, x0, y1, x1, y1 };
     // drawable bottom left, bottom right, top left, top right: the frame's
-    // bottom right, top right, bottom left, top left (texture v runs up)
-    const float uv[8] = { 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+    // bottom right, top right, bottom left, top left (texture v runs up).
+    // Turned the other way, its top at the drawable's left: the frame's top
+    // left, bottom left, top right, bottom right.
+    static const float uv_right[8] = { 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+    static const float uv_left[8] = { 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f };
+    const float *uv = off_rect.rotated == PRESENT_TOP_LEFT ? uv_left : uv_right;
 
     GLint mode = GL_MODELVIEW, client = GL_TEXTURE0, abuf = 0;
     gl.getiv(GL_MATRIX_MODE, &mode);
@@ -893,6 +897,22 @@ static void draw_turned(int dw, int dh)
     q.matrix_mode((GLenum)mode);
 }
 
+// How the title says the device is held (PDL_SetOrientation, kept by the SDL
+// shim), or -1 without that shim: it decides the turn of a portrait frame on a
+// square card (present_fit_hint). Asked at every present, as a title may turn
+// at any time.
+static int title_orientation(void)
+{
+    static int (*get)(void);
+    static int probed;
+    if (!probed) {
+        const void *sym = dlsym(RTLD_DEFAULT, "pdk_sdl_orientation");
+        memcpy(&get, &sym, sizeof(get));
+        probed = 1;
+    }
+    return get ? get() : -1;
+}
+
 // Draw the frame onto the card. Called by the SDL shim before every swap.
 void pdk_gl_present(void);
 void pdk_gl_present(void)
@@ -900,7 +920,8 @@ void pdk_gl_present(void)
     if (!off_active || off_ctx != eglGetCurrentContext())
         return;
     int dw = 0, dh = 0;
-    if (!drawable_size(&dw, &dh) || present_fit(off_w, off_h, dw, dh, !getenv("PDK_GL_NO_ROTATE"), &off_rect) < 0)
+    if (!drawable_size(&dw, &dh) || present_fit_hint(off_w, off_h, dw, dh, !getenv("PDK_GL_NO_ROTATE"),
+                                                           title_orientation(), &off_rect) < 0)
         return;
     off_dh = dh;
 
@@ -1036,6 +1057,15 @@ int pdk_gl_map_point(int wx, int wy, int *fx, int *fy)
     if (!off_active || off_dh <= 0)
         return 0;
     return present_map_point(&off_rect, off_w, off_h, off_dh, wx, wy, fx, fy) >= 0;
+}
+
+// How the frame is turned on the card while presented: 0, PRESENT_TOP_RIGHT or
+// PRESENT_TOP_LEFT. For the SDL shim, which turns drags and the
+// accelerometer with it.
+int pdk_gl_frame_turn(void);
+int pdk_gl_frame_turn(void)
+{
+    return off_active ? off_rect.rotated : 0;
 }
 
 // The title's framebuffer 0 is ours.

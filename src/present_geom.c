@@ -4,12 +4,32 @@
 
 #define MAX_DIM 16384
 
+// How a frame of mw x mh goes on a dw x dh drawable: 0, PRESENT_TOP_RIGHT or
+// PRESENT_TOP_LEFT (see present_fit_hint).
+static int turn_for(int mw, int mh, int dw, int dh, int orientation)
+{
+    if (mw > mh)
+        return dh > dw ? PRESENT_TOP_RIGHT : 0;
+    if (mh <= mw)
+        return 0;
+    const int sideways = orientation == 1 || orientation == 3;
+    if (dw > dh || (dw == dh && sideways))
+        return orientation == 3 ? PRESENT_TOP_LEFT : PRESENT_TOP_RIGHT;
+    return 0;
+}
+
 int present_fit(int mw, int mh, int dw, int dh, int may_rotate, struct present_rect *r)
+{
+    return present_fit_hint(mw, mh, dw, dh, may_rotate, -1, r);
+}
+
+int present_fit_hint(int mw, int mh, int dw, int dh, int may_rotate, int orientation,
+                     struct present_rect *r)
 {
     if (!r || mw <= 0 || mh <= 0 || dw <= 0 || dh <= 0 ||
         mw > MAX_DIM || mh > MAX_DIM || dw > MAX_DIM || dh > MAX_DIM)
         return -1;
-    const int rotated = may_rotate && mw > mh && dh > dw;
+    const int rotated = may_rotate ? turn_for(mw, mh, dw, dh, orientation) : 0;
     if (rotated) {   // fit the turned frame
         const int t = mw;
         mw = mh;
@@ -49,10 +69,17 @@ int present_map_point(const struct present_rect *r, int mw, int mh, int dh,
     const long top = (long)dh - ((long)r->y + r->h);
     const long ox = (long)wx - r->x, oy = (long)wy - top;
     const int on = ox >= 0 && oy >= 0 && ox < r->w && oy < r->h;
-    // the frame's own axes: turned, its x runs down the drawable from the top
-    // of the rectangle and its y across from the right
+    // the frame's own axes: turned top to the right, its x runs down the
+    // drawable from the top of the rectangle and its y across from the right;
+    // turned top to the left, its x runs up from the bottom and its y across
+    // from the left
     long ax, ay, aw, ah;
-    if (r->rotated) {
+    if (r->rotated == PRESENT_TOP_LEFT) {
+        ax = (long)r->h - 1 - oy;
+        ay = ox;
+        aw = r->h;
+        ah = r->w;
+    } else if (r->rotated) {
         ax = oy;
         ay = (long)r->w - 1 - ox;
         aw = r->h;

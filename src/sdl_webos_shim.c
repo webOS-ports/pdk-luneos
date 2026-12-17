@@ -18,6 +18,7 @@
 #include "present_geom.h"
 #include "palm_glattr.h"
 #include "accel.h"
+#include "card_fullscreen.h"
 #include "swframe.h"
 
 #define SDL_OPENGL      0x00000002
@@ -115,6 +116,9 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags);
 // defined with the mouse handling further down; used by the event wrappers to put
 // event coordinates back into the game's own space
 static int scale_mouse(int *x, int *y);
+
+// defined with the orientation hooks further down: how the GL frame is turned
+static int frame_turn(void);
 
 static int   s_orientation    = 0;
 static int   s_gestures       = 1;
@@ -483,9 +487,14 @@ SDL_Surface *SDL_GetVideoSurface(void)
     return real ? real() : NULL;
 }
 
+// A landscape screen on a portrait card, as above, or a portrait one on a
+// landscape or square card: turned there as a GL title's frame is, as webOS
+// turned a Pre title on the TouchPad (present_fit_hint), and on a square card
+// when the title says it is held on its side.
 static int sw_frame_wanted(int w, int h, int sw, int sh)
 {
-    return !s_sw_refused && w > h && sh > sw && sw > 0 && !getenv("PDK_SW_NO_FRAME") &&
+    const int differs = (w > h && sh > sw) || (h > w && sw >= sh);
+    return !s_sw_refused && differs && sw > 0 && sh > 0 && !getenv("PDK_SW_NO_FRAME") &&
            !getenv("PDK_NO_GLES") && !getenv("PDK_GL_NO_ROTATE");
 }
 
@@ -640,6 +649,7 @@ static int flip_kept(SDL_Surface *s)
         int (*real)(SDL_Surface *) = (int (*)(SDL_Surface *))dlsym(RTLD_NEXT, "SDL_Flip");
         if (real)
             (void)real(s_screen);
+        card_fullscreen_presented();
     }
     return 1;
 }
@@ -647,13 +657,15 @@ static int flip_kept(SDL_Surface *s)
 int SDL_Flip(SDL_Surface *s)
 {
     if (s && s == s_sw) {
-        sw_present();
+        sw_present();       // a swap: asks for full screen there
         return 0;
     }
     if (flip_kept(s))
         return 0;
     int (*real)(SDL_Surface *) = (int (*)(SDL_Surface *))dlsym(RTLD_NEXT, "SDL_Flip");
-    return real ? real(s) : -1;
+    const int r = real ? real(s) : -1;
+    card_fullscreen_presented();
+    return r;
 }
 
 void SDL_UpdateRect(SDL_Surface *s, int32_t x, int32_t y, uint32_t w, uint32_t h)
@@ -668,6 +680,7 @@ void SDL_UpdateRect(SDL_Surface *s, int32_t x, int32_t y, uint32_t w, uint32_t h
         (void (*)(SDL_Surface *, int32_t, int32_t, uint32_t, uint32_t))dlsym(RTLD_NEXT, "SDL_UpdateRect");
     if (real)
         real(s, x, y, w, h);
+    card_fullscreen_presented();
 }
 
 void SDL_UpdateRects(SDL_Surface *s, int n, void *rects)
@@ -682,6 +695,7 @@ void SDL_UpdateRects(SDL_Surface *s, int n, void *rects)
         (void (*)(SDL_Surface *, int, void *))dlsym(RTLD_NEXT, "SDL_UpdateRects");
     if (real)
         real(s, n, rects);
+    card_fullscreen_presented();
 }
 
 // The screen has one palette here, the one its pixels are read through: a
@@ -749,6 +763,8 @@ static void gl_screen_pixels(SDL_Surface *s)
 
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, uint32_t flags)
 {
+    // the card goes full screen once the mode's window is shown (card_fullscreen.c)
+    card_fullscreen_mode_set();
     const int orig_w = w, orig_h = h, orig_bpp = bpp;
     const uint32_t orig_flags = flags;
     static setvideomode_fn real;
@@ -1154,6 +1170,20 @@ static void fix_event_coords(void *ev)
             SDL_WebOsHookGetDisplayRect(NULL, NULL, &sw, &sh);
         short xrel = (short)((unsigned)b[8] | ((unsigned)b[9] << 8));
         short yrel = (short)((unsigned)b[10] | ((unsigned)b[11] << 8));
+        // a turned frame: a drag along the card is one across the picture.
+        // Top to the right, the picture's x runs down the card and its y to
+        // the left; top to the left, its x runs up and its y to the right.
+        const int turn = frame_turn();
+        if (turn == 1 || turn == 3) {
+            // negated in int, so that -32768 comes out 32767, not itself
+            const int across = xrel, along = yrel;
+            const int nx = turn == 1 ? along : -along, ny = turn == 1 ? -across : across;
+            xrel = (short)(nx > 32767 ? 32767 : nx);
+            yrel = (short)(ny > 32767 ? 32767 : ny);
+            const int t = sw;    // and the picture is sh wide and sw high
+            sw = sh;
+            sh = t;
+        }
         if (sw > 0 && sh > 0) {
             xrel = (short)((long)xrel * pdkshim_mode_w / sw);
             yrel = (short)((long)yrel * pdkshim_mode_h / sh);
@@ -1330,8 +1360,31 @@ const sdl12_videoinfo *SDL_GetVideoInfo(void)
 int SDL_WebOsHookSetOrientation(int orientation)
 {
     TRACE("SetOrientation(%d)", orientation);
-    s_orientation = orientation;
+    __atomic_store_n(&s_orientation, orientation, __ATOMIC_RELAXED);
     return 0;
+}
+
+// How the title said it is held, for the GLES shims: a portrait frame on a
+// square card is turned by it (present_fit_hint). A title may say it from any
+// thread, and the frame is drawn on the one that swaps.
+int pdk_sdl_orientation(void);
+__attribute__((visibility("default"))) int pdk_sdl_orientation(void)
+{
+    return __atomic_load_n(&s_orientation, __ATOMIC_RELAXED);
+}
+
+// How the GL frame is turned on the card now: 0, 1 (top to the right) or 3 (top
+// to the left), from the shim drawing it; 0 without a frame.
+static int frame_turn(void)
+{
+    static int (*turn)(void);
+    static int probed = -1;
+    if (probed != frame_state()) {
+        probed = frame_state();
+        void *sym = frame_fn("frame_turn");
+        memcpy(&turn, &sym, sizeof(turn));
+    }
+    return turn ? turn() : 0;
 }
 
 int SDL_WebOsHookSetGesturesEnable(int enable)
@@ -1800,6 +1853,8 @@ short SDL_JoystickGetAxis(void *j, int axis)
     struct accel_xyz r;
     if (!accel_read(&r))
         return 0;
+    if (!getenv("PDK_ACCEL_NO_TURN"))
+        accel_turn(&r, frame_turn());
     return accel_axis(&r, axis, (unsigned)flips);
 }
 
@@ -1894,4 +1949,5 @@ void SDL_GL_SwapBuffers(void)
         present();
     if (real)
         real();
+    card_fullscreen_presented();
 }
