@@ -33,6 +33,27 @@ make classic-ipk          # build/org.webosports.app.classic_<version>_all.ipk
 SDL2's headers come from the build host (`SDL2_INC`), as the sysroot has
 none, and `wayland-scanner` is needed for `text.xml`.
 
+## Getting it onto a device
+
+An image does not carry Classic. Like the PDK runtime, it carries a small
+installer, and First Use offers "Palm OS apps" under *Proprietary*
+(`enableLegacyClassic`). The installer asks once more, downloads the
+package `make classic-ipk` built (a release asset of classic-engine, pinned
+by size and SHA-256 in the recipe's `/etc/classic/sources.conf`), and hands
+it to appinstalld, so Classic is an app the owner can remove like any other.
+
+- `tools/installer/classic-install`: the prompt, the progress dashboard and
+  the toasts, as in `pdk-install`.
+- `tools/installer/classic-setup`: fetches, checks and installs; only
+  Python's standard library.
+- `classic-install-ifenabled`, `classic-install.path`,
+  `classic-install.service`: run it when the preference changes, when the
+  PDK runtime has been installed, and at each online boot.
+
+Classic is a PDK app, so the installer waits until `/opt/pdk/pdk-run` is
+there. `tests/test_classic_install.py` covers the installer with a stand-in
+for `luna-send`.
+
 ## How it fits together
 
 `host.c` is the card; the engine is a child process (`engine.c`) that calls

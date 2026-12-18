@@ -1,0 +1,14 @@
+[Unit]
+Description=Install Classic for Palm OS apps when the owner has opted in
+Documentation=https://github.com/webOS-ports/pdk-luneos
+After=network-online.target pdk-install.service
+Wants=network-online.target
+ConditionPathExists=/usr/bin/classic-install-ifenabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/classic-install-ifenabled
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target

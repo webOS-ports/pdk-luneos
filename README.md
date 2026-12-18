@@ -153,7 +153,8 @@ src/crashcatch.c          LD_PRELOAD fault reporter (registers + resolved backtr
 src/egltest.c             minimal EGL/GLES2 probe with no SDL in the way
 
 tools/pdk-run             the launcher, /opt/pdk/pdk-run on the device
-tools/installer/          pdk-install and its systemd units (First Use opt-in)
+tools/installer/          pdk-install and its systemd units (First Use opt-in);
+                          classic-install, the same for Classic
 tools/pdk-sysroot-assemble  builds the sysroot from pinned downloads, on device or host
 tools/debian-armel.*      the Debian package list and its lock file
 tools/mk-palm-overlay     the Palm overlay tarball, from webOS images you own

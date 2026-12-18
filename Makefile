@@ -351,6 +351,7 @@ test: $(OUT)/test_classic_util $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(O
 	 else echo "SKIP test_hwgl: needs the host's EGL and libwayland-client (pkg-config egl wayland-client)"; fi
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
+	python3 -I tests/test_classic_install.py
 	python3 -I tests/test_pdk_run.py
 
 # The GLES 2 frame on the host's Mesa, linked before libGLESv2 as pdk-run preloads it.
