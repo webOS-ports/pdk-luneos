@@ -119,6 +119,7 @@ See [docs/building.md](docs/building.md) and [docs/running.md](docs/running.md).
 | [compatibility.md](docs/compatibility.md) | The catalogue, test methodology, fixes ranked by titles recovered |
 | [graphics.md](docs/graphics.md) | EGL/Mesa, the GLES-profile problem, performance |
 | [hwgl.md](docs/hwgl.md) | Hardware GL on halium devices through a forwarding helper (experimental) |
+| [classic.md](docs/classic.md) | Palm OS applications: a card for MotionApps' Classic engine |
 | [pipc.md](docs/pipc.md) | The luna-sysmgr PIpc wire protocol and the recovered 3.0.5 message IDs |
 | [reverse-engineering.md](docs/reverse-engineering.md) | How the Palm binaries were analysed, and what may not be redistributed |
 | [yocto.md](docs/yocto.md) | The `yocto/` layer: building the sysroot inside a LuneOS build |
@@ -142,6 +143,8 @@ src/cxxarmel.c            libcxxarmel.so: libstdc++ symbol versions Debian armel
 src/selfexe.c             libselfexe.so: /proc/self/exe as the title under the loader
 src/hwgl/                 hwgl/libhwgl.so and pdk-hwgl: GL on a halium device's GPU
                           through a helper of the device's architecture (PDK_HWGL=1)
+src/classic/              classic: the card MotionApps' Classic (Palm OS 5) engine runs in;
+                          apps/classic is its package, without the engine
 src/titlefix.c            libtitlefix.so: run-time fixes for single titles
 src/present_geom.c        shared: placing a title's frame on the card
 src/hybridd.c             pdk-hybridd: runs hybrid apps' PDK plugins for their pages

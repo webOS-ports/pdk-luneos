@@ -33,5 +33,9 @@ games/
 *.core
 __pycache__/
 
+# MotionApps' Classic engine, Palm OS ROM and icon, for `make classic-ipk`:
+# not ours to publish from here - see docs/classic.md
+apps/classic/engine/
+
 # tools/mk-palm-overlay output: Palm/HP files, never published from here
 palm-overlay*.tar.xz
