@@ -47,8 +47,8 @@ it to appinstalld, so Classic is an app the owner can remove like any other.
 - `tools/installer/classic-setup`: fetches, checks and installs; only
   Python's standard library.
 - `classic-install-ifenabled`, `classic-install.path`,
-  `classic-install.service`: run it when the preference changes, when the
-  PDK runtime has been installed, and at each online boot.
+  `classic-install.service`: run it when the preference changes, after each run
+  of `pdk-install.service`, and at each online boot.
 
 Classic is a PDK app, so the installer waits until `/opt/pdk/pdk-run` is
 there. `tests/test_classic_install.py` covers the installer with a stand-in

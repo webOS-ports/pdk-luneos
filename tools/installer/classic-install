@@ -10,7 +10,7 @@
 # checks and hands it to appinstalld.
 #
 # Classic is a PDK app: it needs the runtime pdk-install sets up, and waits
-# for it (classic-install.path runs this again when that install finishes).
+# for it (classic-install.service runs after each run of pdk-install.service).
 #
 # Driven by two system preferences, and re-run by classic-install.path
 # whenever the preference store changes:

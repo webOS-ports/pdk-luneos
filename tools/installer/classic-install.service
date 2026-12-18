@@ -1,6 +1,9 @@
 [Unit]
 Description=Install Classic for Palm OS apps when the owner has opted in
 Documentation=https://github.com/webOS-ports/pdk-luneos
+# Classic needs the PDK runtime. Wanted by pdk-install.service (below) and
+# ordered after it, this runs each time that one has run: so also right after
+# the runtime's first install, which changes no preference.
 After=network-online.target pdk-install.service
 Wants=network-online.target
 ConditionPathExists=/usr/bin/classic-install-ifenabled
@@ -11,4 +14,4 @@ ExecStart=/usr/bin/classic-install-ifenabled
 TimeoutStartSec=15min
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=multi-user.target pdk-install.service

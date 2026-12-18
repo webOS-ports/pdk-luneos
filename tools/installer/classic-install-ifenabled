@@ -1,8 +1,8 @@
 #!/bin/sh
 # Run the Classic installer only if the device owner opted in via the First
 # Use "Palm OS apps" choice, i.e. the enableLegacyClassic system preference is
-# true. Triggered by classic-install.path (the preference store changed, or
-# the PDK runtime was installed) and at each online boot by
+# true. Triggered by classic-install.path (the preference store changed),
+# after each run of pdk-install.service, and at each online boot by
 # classic-install.service. The installer itself returns at once when what
 # this image pins is already installed.
 #
