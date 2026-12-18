@@ -361,7 +361,7 @@ static void *send_call(void *arg)
         for (size_t i = 0; i < n; i++)
             if (strncmp(environ[i], "LD_", 3) != 0)
                 env[kept++] = environ[i];
-        char prog[] = "/usr/bin/luna-send", opt[] = "-n", one[] = "1", uri[128];
+        char prog[] = CLASSIC_LUNA_SEND, opt[] = "-n", one[] = "1", uri[128];
         snprintf(uri, sizeof(uri), "%s", c->uri);
         char *argv[] = { prog, opt, one, uri, c->payload, NULL };
         pid_t pid;

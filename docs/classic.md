@@ -80,8 +80,8 @@ place (`classic_path` in `classic_util.c`):
 | `/var/lib/palmos/slot0`, the card | `/media/internal/ClassicApps` (`PALM_CLASSIC_CARD`) |
 | `/tmp`, `/var/lib/palmos/tmp` | a folder of its own under `XDG_RUNTIME_DIR` |
 
-Applications (`.prc`) put in `ClassicApps/Install` are meant to be installed
-at the next start; this has not been tested.
+Applications (`.prc`) put in `ClassicApps/Install` are installed at the
+next start, and the file is then gone from that folder.
 
 ## What the engine needed
 
@@ -102,8 +102,18 @@ at the next start; this has not been tested.
   not been looked into), and the engine then calls `dlclose(NULL)`. That call
   is answered here.
 - **Luna bus.** The engine's `LSCall`s are made with `luna-send`; alarm
-  timeouts for `com.palm.power` go to `com.palm.sleep`. Alarms have not been
-  tested.
+  timeouts for `com.palm.power` go to `com.palm.sleep`.
+- **Alarms.** An alarm set in Palm OS is a timeout at sleepd that launches
+  this app 45 seconds before its time, so that a closed Classic is running
+  when it is due. SAM starts a native app that is already running by closing
+  it first, unless the app registered (`registerApp`): then the launch is
+  an event on that call and the card is only brought forward. The card
+  registers by leaving `luna-send -i -a <id> .../registerApp` running;
+  without it Palm OS restarted under whatever was open, 45 seconds before
+  each alarm.
+- **Sound.** The engine plays through PulseAudio by itself (client
+  `PalmClassic`), and keeps its stream corked until an application plays
+  something. The alarm sound is a system sound it asks audiod for.
 - **SDL2** needs an OpenGL ES 2 context and the `opengles2` renderer on this
   sysroot.
 - **Keyboard.** LuneOS's on-screen keyboard speaks webOS's `text_model`
@@ -127,8 +137,9 @@ the launcher in this ROM; all four can be assigned in Palm OS's Prefs.
   run without a display against `tests/classic_fake_engine.c`, a stand-in
   that uses the host as the engine does, with `tests/classic_poke.c` pushing
   the owner's touches and keys. It checks what the engine was sent, that
-  the card's files were imported, and that what was typed is saved when the
-  card is left and when the app is closed. `CLASSIC_SAN` and `CLASSIC_WRAP`
+  the card's files were imported, that what was typed is saved when the
+  card is left and when the app is closed, and the registration with SAM
+  (`tests/classic_fake_luna_send.sh` stands in for `luna-send`). `CLASSIC_SAN` and `CLASSIC_WRAP`
   run it under the sanitizers and valgrind:
 
   ```sh
@@ -141,5 +152,15 @@ the launcher in this ROM; all four can be assigned in Palm OS's Prefs.
 ## Tested
 
 BraX3 and Q25: start, touch, the buttons, the on-screen keyboard, a memo kept
-across closing the card. Not tested: sound, alarms, installing `.prc` files,
-a hardware keyboard on the BraX3.
+across closing the card.
+
+BraX3 only:
+
+- Installing: `pilotmines.prc` and `bod2.prc` put in `ClassicApps/Install`
+  were in the launcher after the next start, and run.
+- Sound: Bike or Die's music was recorded from the output's monitor.
+- Alarms, set in World Clock: with Classic open the alert came up at its
+  time with Palm OS's processes unchanged; with Classic closed it was
+  started 45 seconds before and the alarm sound was recorded at its time.
+
+Not tested: a hardware keyboard on the BraX3, other devices.

@@ -17,7 +17,7 @@ printf 'its data' > "$work/card/Install/Mines.pdb"
 
 SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software PDK_APP_DIR="$app" APP_ID=org.webosports.app.classic \
 PALM_CLASSIC_DATA="$work/data" PALM_CLASSIC_CARD="$work/card" XDG_RUNTIME_DIR="$work/run" \
-PDK_SCREEN_WIDTH=480 PDK_SCREEN_HEIGHT=800 \
+PDK_SCREEN_WIDTH=480 PDK_SCREEN_HEIGHT=800 LD_BIND_NOW=1 \
     "$@" "$app/test_classic_host" > "$work/out" 2>&1
 rc=$?
 log="$work/data/events.log"
@@ -65,6 +65,13 @@ check "presses and releases differ" sh -c "[ \"\$(grep -c '^key 1 [0-9]* 1\$' '$
 # nothing new, and once more when the app is closed after more was typed
 check "the card was left and closed otherwise" sh -c "[ \"\$(grep '^ctrl ' '$log' | tail -n 5 | tr '\n' ';')\" = 'ctrl 1 111 0 0;ctrl 1 107 0 0;ctrl 1 264 0 8;ctrl 1 122 0 0;ctrl 1 264 0 8;' ]"
 check "what was typed is not in the database" sh -c "grep -q 'okz\$' '$work/data/datamgr/PALM_DM/MemoDB'"
+# SAM: one registration, made as the application and with none of this
+# process's loader settings, and gone with the host
+reg=$(grep -l '^args -i ' "$work"/run/luna-send.* 2> /dev/null)
+check "registered with SAM other than once" [ "$(echo "$reg" | grep -c .)" = 1 ]
+check "the registration" grep -qxF "args -i -a org.webosports.app.classic luna://com.webos.service.applicationmanager/registerApp {}" "$reg"
+check "the registration had the host's LD_ settings" grep -qxF "ld none" "$reg"
+check "the registration outlived the host" sh -c "! kill -0 '${reg##*.}'"
 check "the engine was not sent SIGTERM" sh -c "! grep -q 'poke:' '$work/out'"
 if [ "$bad" != 0 ]; then
     echo "--- output"; cat "$work/out"; echo "--- events"; cat "$log" 2>/dev/null

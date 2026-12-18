@@ -473,11 +473,12 @@ CHOST        ?= $(OUT)/classic-host
 test-classic-host: $(CLASSIC_GEN)/text-protocol.c
 	rm -rf $(CHOST) && mkdir -p $(CHOST)/engine/lib
 	$(HOSTCC) -O1 -g -Wall -Wextra $(CLASSIC_SAN) $$(pkg-config --cflags sdl2 wayland-client) -I$(CLASSIC_GEN) -Isrc/classic \
-	    -rdynamic -o $(CHOST)/test_classic_host $(CLASSIC_SRC) $(CLASSIC_GEN)/text-protocol.c tests/classic_poke.c \
+	    -DCLASSIC_LUNA_SEND='"$(abspath $(CHOST))/luna-send"' -rdynamic -o $(CHOST)/test_classic_host $(CLASSIC_SRC) $(CLASSIC_GEN)/text-protocol.c tests/classic_poke.c \
 	    -Wl,--disable-new-dtags -Wl,-rpath,'$$ORIGIN/engine/lib' $$(pkg-config --libs sdl2 wayland-client) -ldl -pthread
 	$(HOSTCC) -O1 -g -Wall -Wextra $(CLASSIC_SAN) -shared -fPIC -o $(CHOST)/engine/lib/libMA_PalmosLinuxDal.so tests/classic_fake_engine.c
 	for l in PartsLib PmRomTokenLib System Emul68kStub Ui PmSystem; do \
 	    echo | $(HOSTCC) -shared -fPIC -x c - -o $(CHOST)/engine/lib/libMA_$$l.so || exit 1; done
+	install -m 0755 tests/classic_fake_luna_send.sh $(CHOST)/luna-send
 	tests/test_classic_host.sh $(CHOST) $(CLASSIC_WRAP)
 
 $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)

@@ -205,6 +205,50 @@ static int start_engine(void)
     return 0;
 }
 
+// SAM starts an application that is running again by closing it first,
+// unless it registered: then the launch arrives as an event on the
+// registration and the card is only brought forward. Alarms need that. An
+// alarm set in Palm OS is a launch of this application at its time, for when
+// it is closed; with it open Palm OS would restart under whatever was on
+// screen. The registration lasts as long as the call, so luna-send is left
+// running with it; it is the phone's own program and is started without the
+// paths and preloads pdk-run set for this process.
+static void register_with_sam(void)
+{
+    extern char **environ;
+    const char *id = getenv("APP_ID");
+    char prog[] = CLASSIC_LUNA_SEND, sub[] = "-i", as[] = "-a", app[128], empty[] = "{}",
+         uri[] = "luna://com.webos.service.applicationmanager/registerApp";
+    snprintf(app, sizeof(app), "%s", id && *id ? id : DEFAULT_APP_ID);
+    char *argv[] = { prog, sub, as, app, uri, empty, NULL };
+    size_t n = 0, kept = 0;
+    while (environ[n])
+        n++;
+    char **env = calloc(n + 1, sizeof(*env));
+    if (!env)
+        return;
+    for (size_t i = 0; i < n; i++)
+        if (strncmp(environ[i], "LD_", 3) != 0)
+            env[kept++] = environ[i];
+    const pid_t parent = getpid();
+    fflush(NULL);
+    const pid_t pid = fork();
+    if (pid == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGTERM);       // it ends with us
+        const int null = open("/dev/null", O_RDWR);
+        if (null >= 0) {
+            dup2(null, STDIN_FILENO);
+            dup2(null, STDOUT_FILENO);  // an event for each launch, of no use
+        }
+        if (getppid() == parent)
+            execve(prog, argv, env);
+        _exit(127);
+    }
+    if (pid < 0)
+        perror("classic: fork");
+    free(env);
+}
+
 static void send_chr(int chr);
 
 static int engine_gone(int options)
@@ -596,9 +640,10 @@ int main(int argc, char **argv)
     (void)argv;         // finds the alarm due by itself
     host.pressed = BTN_NONE;
     signal(SIGPIPE, SIG_IGN);
-    // the engine before SDL, so the child has none of SDL's threads or files
+    // both before SDL, so the children have none of SDL's threads or files
     if (set_up_folders() != 0 || start_engine() != 0)
         return 1;
+    register_with_sam();
     int result = 0;
     SDL_Thread *watcher = NULL;
     if (open_window() != 0 || !(watcher = SDL_CreateThread(watch_engine, "engine", NULL))) {
