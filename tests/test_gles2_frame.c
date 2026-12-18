@@ -24,8 +24,17 @@ void pdk_gl2_present(void);
 int pdk_gl2_map_point(int wx, int wy, int *fx, int *fy);
 int pdk_gl2_upload(const void *rgba, int w, int h);
 
-#define CARD_W 64
-#define CARD_H 128
+// the card: upright unless a case makes it otherwise before egl_up()
+static int card_w = 64, card_h = 128;
+#define CARD_W card_w
+#define CARD_H card_h
+
+// What the SDL shim would say of how the title is held (PDL_SetOrientation):
+// the shim asks for it by name, which the test program gives (-rdynamic).
+static int title_held = 0;
+int pdk_sdl_orientation(void);
+int pdk_sdl_orientation(void) { return title_held; }
+int pdk_gl2_frame_turn(void);
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { failures++; \
@@ -230,6 +239,74 @@ static void turned(void)
     card_pixel(48, 28, px);                     // bottom right
     CHECK(is(px, 255, 255, 255));
     CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// A portrait frame (32x48) in four colours, drawn on a card of w x h with
+// the title held as `held` says; each corner of the turned or upright picture
+// then checked where it must be. Colours by the frame's quarters, in GL's
+// coordinates: left bottom red, left top green, right bottom blue, right top
+// white. Corners on the card: top left, top right, bottom left, bottom right.
+struct quad { int x, y; unsigned char r, g, b; };
+static void portrait_case(int w, int h, int held, int want_turn, const struct quad want[4])
+{
+    card_w = w;
+    card_h = h;
+    title_held = held;
+    if (!egl_up()) { printf("  no GLES 2 context\n"); failures++; return; }
+    CHECK(pdk_gl2_begin(32, 48) == 1);
+    fill(0, 0, 16, 24, 1.0f, 0.0f, 0.0f);
+    fill(0, 24, 16, 24, 0.0f, 1.0f, 0.0f);
+    fill(16, 0, 16, 24, 0.0f, 0.0f, 1.0f);
+    fill(16, 24, 16, 24, 1.0f, 1.0f, 1.0f);
+    pdk_gl2_present();
+    CHECK(pdk_gl2_frame_turn() == want_turn);
+    for (int i = 0; i < 4; i++) {
+        unsigned char px[4];
+        card_pixel(want[i].x, want[i].y, px);
+        if (!is(px, want[i].r, want[i].g, want[i].b)) {
+            printf("  at %d,%d: %u,%u,%u want %u,%u,%u\n", want[i].x, want[i].y, px[0], px[1], px[2],
+                   want[i].r, want[i].g, want[i].b);
+            failures++;
+        }
+    }
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+// A portrait frame on a square card, held with the button to the left (90),
+// turned top to the right: 96x64 on the card, y 16 to 80. Its left edge along
+// the card's top, its bottom along the card's left.
+static void square_top_right(void)
+{
+    static const struct quad q[4] = { { 24, 68, 255, 0, 0 }, { 72, 68, 0, 255, 0 },
+                                      { 24, 28, 0, 0, 255 }, { 72, 28, 255, 255, 255 } };
+    portrait_case(96, 96, 1, 1, q);
+}
+
+// Brothers In Arms on the Q25's square card, held with the button to the
+// right (270): top to the left, its left edge along the card's bottom, its
+// bottom along the card's right
+static void square_top_left(void)
+{
+    static const struct quad q[4] = { { 24, 68, 255, 255, 255 }, { 72, 68, 0, 0, 255 },
+                                      { 24, 28, 0, 255, 0 }, { 72, 28, 255, 0, 0 } };
+    portrait_case(96, 96, 3, 3, q);
+}
+
+// a Pre title on the TouchPad's landscape screen, held upright: turned top to
+// the right whatever it says: 96 wide and 64 high on the card, x 16 to 112
+static void landscape_card(void)
+{
+    static const struct quad q[4] = { { 40, 48, 255, 0, 0 }, { 88, 48, 0, 255, 0 },
+                                      { 40, 16, 0, 0, 255 }, { 88, 16, 255, 255, 255 } };
+    portrait_case(128, 64, 0, 1, q);
+}
+
+// held upright on a square card: not turned, 64x96 at x 16
+static void square_upright(void)
+{
+    static const struct quad q[4] = { { 32, 72, 0, 255, 0 }, { 64, 72, 255, 255, 255 },
+                                      { 32, 24, 255, 0, 0 }, { 64, 24, 0, 0, 255 } };
+    portrait_case(96, 96, 0, 0, q);
 }
 
 // A software title's frame comes as pixels, bottom row first, and is turned
@@ -538,6 +615,10 @@ int main(void)
     bad += run("frame presented opaque, state kept, touch mapped", upright);
     bad += run("landscape frame turned on the upright card", turned);
     bad += run("a software frame uploaded and turned", uploaded);
+    bad += run("portrait frame held button-left, square card: top to the right", square_top_right);
+    bad += run("portrait frame held button-right, square card: top to the left", square_top_left);
+    bad += run("portrait frame on a landscape card: turned", landscape_card);
+    bad += run("portrait frame held upright, square card: upright", square_upright);
     bad += run("a frame's rows whatever the title's alignment", uploaded_whatever_the_alignment);
     bad += run("no upload from another context", upload_from_another_context);
     bad += run("a title's vertex array object kept", vertex_array_kept);

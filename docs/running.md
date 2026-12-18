@@ -145,6 +145,8 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 | `PDK_NO_VJOY` | unset | disable the virtual accelerometer joystick |
 | `PDK_ACCEL` | on | `0`: joystick 0 reads level instead of the device's accelerometer |
 | `PDK_ACCEL_FLIP` | unset | negate these joystick 0 axes: any of the letters `x`, `y`, `z` |
+| `PDK_ACCEL_NO_TURN` | unset | leave joystick 0's axes as the device reads them when the GL frame is turned on the card (see [graphics.md](graphics.md#turned-frames-and-full-screen-cards)) |
+| `PDK_NO_FULLSCREEN` | unset | anything but `0`: keep the status bar and gesture area over the title's card instead of asking for full screen |
 | `PDK_SW_NO_FRAME` | unset | leave a landscape software surface upright to sdl12-compat instead of turning it in a frame |
 | `PDK_RELATIVE_MOUSE` | unset | pass a title's `SDL_ShowCursor(0)` on to sdl12-compat, which then puts a fullscreen title in relative mouse mode (taps all land at 0,0 on a touchscreen) |
 
@@ -154,6 +156,7 @@ The headline 81 % is best-of-both, which is what per-app overrides achieve.
 |---|---|---|
 | `PDK_GLES_VERSION` | auto | force ES `1` or `2` instead of probing for `glOrthof` |
 | `PDK_NO_GLES` | unset | do not request an ES profile — leaves desktop GL |
+| `PDK_GL_NO_ROTATE` | unset | never turn a GL title's frame on the card, whatever the shapes and its `PDL_SetOrientation` |
 | `LP_NUM_THREADS` | 4 | llvmpipe rasteriser threads. **Always pin this** under emulation |
 | `PDK_SOFTWARE_GL` | unset | `1`: ignore Mesa 26 and the GPU, render with llvmpipe |
 | `LIBGL_ALWAYS_SOFTWARE` | by `pdk-run` | `0` when Mesa 26 or a render node with a usable sysroot driver is there, else `1` |

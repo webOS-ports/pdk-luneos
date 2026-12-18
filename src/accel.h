@@ -35,6 +35,13 @@ unsigned accel_flips(const char *spec);
 // short, axis 0 from x, axis 1 from -y, axis 2 from z, then negated if flipped.
 short accel_axis(const struct accel_xyz *r, int axis, unsigned flips);
 
+// A reading in the device's frame given in the frame of a title's picture
+// turned a quarter on the card (present_geom.h): turn 1 with the picture's top
+// at the card's right, 3 at its left, anything else left as it is. A title
+// reads its tilt in its own screen's axes, which on the phone it was made for
+// were the device's; turned on this card they are a quarter apart.
+void accel_turn(struct accel_xyz *r, int turn);
+
 // The sensor session for the title. accel_open is made once; a failure leaves
 // the axes level. accel_read gives the newest reading, or 0 while none came.
 int accel_open(void);

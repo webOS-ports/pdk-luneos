@@ -153,6 +153,38 @@ PDK_SCREEN_WIDTH=640 PDK_SCREEN_HEIGHT=480 LP_NUM_THREADS=8 \
 LIBGL_ALWAYS_SOFTWARE=1
 ```
 
+## Turned frames and full screen cards
+
+A GL title draws into a frame of the size it asked for, which the GLES shims
+(`libGLES_CM.so`, `libgles2frame.so`) scale onto the card. As webOS's libnapp
+did (`NApp_FitRectOnDisplay`), the frame is turned a quarter where its shape and
+the card's differ: a landscape frame on a portrait card, top to the right, and a
+portrait frame on a landscape card, top to the right as the TouchPad showed a
+Pre title. On a square card (the Zinwa Q25's 720x720) a portrait frame is turned
+only when the title says it is held on its side with `PDL_SetOrientation`: with
+the action button to the right (`PDL_ORIENTATION_270`) its top goes to the left,
+with the button to the left (`PDL_ORIENTATION_90`) to the right. Brothers In
+Arms draws its landscape picture turned inside an upright 320x480 frame and
+says 270. On webOS `PDL_SetOrientation` only told LunaSysMgr where banners and
+the keyboard go; no webOS device was square, so nothing needed more.
+
+Touches, drags and the accelerometer turn with the frame, so the title reads
+its own screen's coordinates and axes (`PDK_ACCEL_NO_TURN` keeps the device's
+axes). A portrait software screen on a landscape or square card is put in a
+frame for the same reason (`PDK_SW_NO_FRAME` leaves it to sdl12-compat).
+
+A PDK card is full screen, as on webOS 2.2.4 and 3.0.5, where LunaSysMgr gave a
+maximised PDK card the whole display: after the first frame the SDL shim gives
+the title's surface a `wl_webos_shell_surface` on SDL2's Wayland connection, on
+an event queue of its own, and sets the window property `LuneOS_fullscreen` to
+`true`, which luna-next-cardshell honours (status bar and gesture area hidden; a
+flick up from the bottom edge still reaches the shell). Once a surface has a
+webOS shell surface, luna-surfacemanager tells it new sizes through that
+surface's `client_size_changed`, not `xdg_toplevel.configure`, so the shim
+passes each size on to SDL2 with `SDL_SetWindowSize`; without that the window
+stays at the size of the card under the status bar and is stretched.
+`PDK_NO_FULLSCREEN` turns all of it off.
+
 ## On real hardware
 
 None of the emulation figures above apply. An ARMv7 CPU, or an arm64 one whose

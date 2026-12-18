@@ -39,7 +39,8 @@ static void test_fit(void)
     // the exact size: nothing to do
     CHECK(present_fit(720, 1390, 720, 1390, 1, &r) == 0);
     CHECK(rect_is(&r, 0, 0, 720, 1390, 0));
-    // never turned on a landscape drawable, nor a portrait frame
+    // a landscape frame on a landscape drawable, or a portrait one on a
+    // portrait drawable, is not turned
     CHECK(present_fit(1024, 768, 1390, 720, 1, &r) == 0);
     CHECK(r.rotated == 0);
     CHECK(present_fit(320, 480, 720, 1390, 1, &r) == 0 && r.rotated == 0);
@@ -54,6 +55,54 @@ static void test_fit(void)
     CHECK(present_fit(320, 480, 0, 1390, 1, &r) == -1);
     CHECK(present_fit(320, 480, 720, 20000, 1, &r) == -1);
     CHECK(present_fit(320, 480, 720, 1390, 1, NULL) == -1);
+    CHECK(r.x == 0x5A5A5A5A);
+}
+
+static void test_fit_hint(void)
+{
+    struct present_rect r;
+    // A Pre title on the TouchPad's landscape screen, as libnapp showed it:
+    // turned, 480x320 scaled to the width, bars above and below
+    CHECK(present_fit_hint(320, 480, 1024, 768, 1, -1, &r) == 0);
+    CHECK(rect_is(&r, 0, 43, 1024, 682, PRESENT_TOP_RIGHT));   // 320 * 1024 / 480 = 682.7
+    CHECK(present_fit(320, 480, 1024, 768, 1, &r) == 0 && r.rotated == PRESENT_TOP_RIGHT);
+    // and held upright (0) it is the same: the shape decides
+    CHECK(present_fit_hint(320, 480, 1024, 768, 1, 0, &r) == 0 && r.rotated == PRESENT_TOP_RIGHT);
+    // Brothers In Arms on the Q25's square card, full screen: its picture is
+    // turned in an upright 320x480 frame with the button to the right (270),
+    // so the frame's right edge is up: top to the left
+    CHECK(present_fit_hint(320, 480, 720, 720, 1, 3, &r) == 0);
+    CHECK(rect_is(&r, 0, 120, 720, 480, PRESENT_TOP_LEFT));
+    // with the button to the left (90) the other way round
+    CHECK(present_fit_hint(320, 480, 720, 720, 1, 1, &r) == 0);
+    CHECK(rect_is(&r, 0, 120, 720, 480, PRESENT_TOP_RIGHT));
+    // and on the Q25's card under the status bar, 720x544, landscape
+    CHECK(present_fit_hint(320, 480, 720, 544, 1, 3, &r) == 0);
+    CHECK(rect_is(&r, 0, 32, 720, 480, PRESENT_TOP_LEFT));
+    CHECK(present_fit_hint(320, 480, 720, 544, 1, 1, &r) == 0 && r.rotated == PRESENT_TOP_RIGHT);
+    // upright (0), upside down (180) or not said: a square card shows it upright
+    CHECK(present_fit_hint(320, 480, 720, 720, 1, 0, &r) == 0);
+    CHECK(rect_is(&r, 120, 0, 480, 720, 0));
+    CHECK(present_fit_hint(320, 480, 720, 720, 1, 2, &r) == 0 && r.rotated == 0);
+    CHECK(present_fit_hint(320, 480, 720, 720, 1, -1, &r) == 0 && r.rotated == 0);
+    CHECK(present_fit_hint(320, 480, 720, 720, 1, 7, &r) == 0 && r.rotated == 0);
+    // on a portrait card the title is held as on the phone: not turned
+    CHECK(present_fit_hint(320, 480, 720, 1390, 1, 3, &r) == 0 && r.rotated == 0);
+    CHECK(present_fit_hint(320, 480, 720, 1390, 1, 1, &r) == 0 && r.rotated == 0);
+    // a landscape frame on a square card, whatever it says, is upright
+    CHECK(present_fit_hint(480, 320, 720, 720, 1, 3, &r) == 0 && r.rotated == 0);
+    CHECK(present_fit_hint(480, 320, 720, 720, 1, 1, &r) == 0 && r.rotated == 0);
+    // a landscape frame on a portrait card turns top to the right, as before
+    CHECK(present_fit_hint(1024, 768, 720, 1390, 1, 1, &r) == 0 && r.rotated == PRESENT_TOP_RIGHT);
+    // a square frame never turns
+    CHECK(present_fit_hint(512, 512, 1024, 768, 1, 3, &r) == 0 && r.rotated == 0);
+    // nothing turns without may_rotate
+    CHECK(present_fit_hint(320, 480, 720, 720, 0, 3, &r) == 0 && r.rotated == 0);
+    CHECK(present_fit_hint(320, 480, 1024, 768, 0, -1, &r) == 0 && r.rotated == 0);
+    // refusals as present_fit's
+    memset(&r, 0x5A, sizeof(r));
+    CHECK(present_fit_hint(320, 0, 720, 720, 1, 3, &r) == -1);
+    CHECK(present_fit_hint(320, 480, 720, 720, 1, 3, NULL) == -1);
     CHECK(r.x == 0x5A5A5A5A);
 }
 
@@ -108,6 +157,28 @@ static void test_map_turned(void)
     CHECK(point_is(&r, 1024, 768, 1390, 360, 695, 1, 512, 383));   // centre
     CHECK(point_is(&r, 1024, 768, 1390, 360, 50, 0, 0, 383));      // top bar: clamped
     CHECK(point_is(&r, 1024, 768, 1390, 360, 1300, 0, 1023, 383)); // bottom bar
+}
+
+static void test_map_turned_ways(void)
+{
+    // 320x480 on 720x720 turned: 720 wide, 480 high, top at window row 120
+    struct present_rect r;
+    // top to the right: the frame's top left at the card's top right
+    present_fit_hint(320, 480, 720, 720, 1, 1, &r);
+    CHECK(point_is(&r, 320, 480, 720, 719, 120, 1, 0, 0));
+    CHECK(point_is(&r, 320, 480, 720, 719, 599, 1, 319, 0));
+    CHECK(point_is(&r, 320, 480, 720, 0, 120, 1, 0, 479));
+    CHECK(point_is(&r, 320, 480, 720, 0, 599, 1, 319, 479));
+    // top to the left: its top left at the card's bottom left, its top right
+    // at the card's top left
+    present_fit_hint(320, 480, 720, 720, 1, 3, &r);
+    CHECK(point_is(&r, 320, 480, 720, 0, 599, 1, 0, 0));
+    CHECK(point_is(&r, 320, 480, 720, 0, 120, 1, 319, 0));
+    CHECK(point_is(&r, 320, 480, 720, 719, 599, 1, 0, 479));
+    CHECK(point_is(&r, 320, 480, 720, 719, 120, 1, 319, 479));
+    CHECK(point_is(&r, 320, 480, 720, 360, 360, 1, 159, 240));     // centre
+    CHECK(point_is(&r, 320, 480, 720, 360, 50, 0, 319, 240));      // bar above: clamped
+    CHECK(point_is(&r, 320, 480, 720, 360, 700, 0, 0, 240));       // bar below
 }
 
 static void test_map_refusals(void)
@@ -212,8 +283,10 @@ static void test_art_screen(void)
 int main(void)
 {
     test_fit();
+    test_fit_hint();
     test_map();
     test_map_turned();
+    test_map_turned_ways();
     test_map_refusals();
     test_palm_frame();
     test_device_screen();

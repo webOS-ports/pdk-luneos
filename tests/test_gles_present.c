@@ -26,8 +26,17 @@
 int pdk_gl_begin(int w, int h);
 void pdk_gl_present(void);
 
-#define CARD_W 64
-#define CARD_H 128
+// the card: upright unless a case makes it otherwise before egl_up()
+static int card_w = 64, card_h = 128;
+#define CARD_W card_w
+#define CARD_H card_h
+
+// What the SDL shim would say of how the title is held (PDL_SetOrientation):
+// the shim asks for it by name, which the test program gives (-rdynamic).
+static int title_held = 0;
+int pdk_sdl_orientation(void);
+int pdk_sdl_orientation(void) { return title_held; }
+int pdk_gl_frame_turn(void);
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { failures++; \
@@ -245,6 +254,71 @@ static void frame_name_taken(void)
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
+static void fill(int x, int y, int w, int h, float r, float g, float b)
+{
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x, y, w, h);
+    glClearColor(r, g, b, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+}
+
+// A portrait frame (32x48) in four colours on a card of w x h, the title held
+// as `held` says: as test_gles2_frame's portrait cases, the same corners.
+struct quad { int x, y; unsigned char r, g, b; };
+static void portrait_case(int w, int h, int held, int want_turn, const struct quad want[4])
+{
+    card_w = w;
+    card_h = h;
+    title_held = held;
+    if (!egl_up()) { printf("  no GLES 1.1 context\n"); failures++; return; }
+    CHECK(pdk_gl_begin(32, 48) == 1);
+    fill(0, 0, 16, 24, 1.0f, 0.0f, 0.0f);       // left bottom red
+    fill(0, 24, 16, 24, 0.0f, 1.0f, 0.0f);      // left top green
+    fill(16, 0, 16, 24, 0.0f, 0.0f, 1.0f);      // right bottom blue
+    fill(16, 24, 16, 24, 1.0f, 1.0f, 1.0f);     // right top white
+    pdk_gl_present();
+    CHECK(pdk_gl_frame_turn() == want_turn);
+    for (int i = 0; i < 4; i++) {
+        unsigned char px[4];
+        card_pixel(want[i].x, want[i].y, px);
+        if (px[0] != want[i].r || px[1] != want[i].g || px[2] != want[i].b) {
+            printf("  at %d,%d: %u,%u,%u want %u,%u,%u\n", want[i].x, want[i].y, px[0], px[1], px[2],
+                   want[i].r, want[i].g, want[i].b);
+            failures++;
+        }
+    }
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+static void square_top_right(void)
+{
+    static const struct quad q[4] = { { 24, 68, 255, 0, 0 }, { 72, 68, 0, 255, 0 },
+                                      { 24, 28, 0, 0, 255 }, { 72, 28, 255, 255, 255 } };
+    portrait_case(96, 96, 1, 1, q);
+}
+
+static void square_top_left(void)
+{
+    static const struct quad q[4] = { { 24, 68, 255, 255, 255 }, { 72, 68, 0, 0, 255 },
+                                      { 24, 28, 0, 255, 0 }, { 72, 28, 255, 0, 0 } };
+    portrait_case(96, 96, 3, 3, q);
+}
+
+static void landscape_card(void)
+{
+    static const struct quad q[4] = { { 40, 48, 255, 0, 0 }, { 88, 48, 0, 255, 0 },
+                                      { 40, 16, 0, 0, 255 }, { 88, 16, 255, 255, 255 } };
+    portrait_case(128, 64, 0, 1, q);
+}
+
+static void square_upright(void)
+{
+    static const struct quad q[4] = { { 32, 72, 0, 255, 0 }, { 64, 72, 255, 255, 255 },
+                                      { 32, 24, 255, 0, 0 }, { 64, 24, 0, 0, 255 } };
+    portrait_case(96, 96, 0, 0, q);
+}
+
 static void upright(void) { frame_case(32, 48); }    // drawn with glDrawTexiOES
 static void turned(void)  { frame_case(48, 32); }    // landscape: drawn as a turned quad
 
@@ -266,6 +340,10 @@ int main(void)
     int bad = 0;
     bad += run("frame with alpha 0 presented opaque, upright", upright);
     bad += run("frame with alpha 0 presented opaque, turned", turned);
+    bad += run("portrait frame held button-left, square card: top to the right", square_top_right);
+    bad += run("portrait frame held button-right, square card: top to the left", square_top_left);
+    bad += run("portrait frame on a landscape card: turned", landscape_card);
+    bad += run("portrait frame held upright, square card: upright", square_upright);
     bad += run("framebuffer 0 bound through eglGetProcAddress is the frame", bind_from_proc);
     bad += run("a title's own framebuffer still bound after the present", own_fb_kept);
     bad += run("a title naming its own textures 1, 2, 3 ... leaves the frame alone", own_texture_names);
