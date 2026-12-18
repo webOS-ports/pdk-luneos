@@ -352,6 +352,8 @@ test: $(OUT)/test_classic_util $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(O
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
 	python3 -I tests/test_classic_install.py
+	@if pkg-config --exists sdl2 wayland-client; then $(MAKE) --no-print-directory test-classic-host; \
+	 else echo "SKIP test_classic_host: needs the host's SDL2 and libwayland-client (pkg-config sdl2 wayland-client)"; fi
 	python3 -I tests/test_pdk_run.py
 
 # The GLES 2 frame on the host's Mesa, linked before libGLESv2 as pdk-run preloads it.
@@ -459,6 +461,24 @@ $(OUT)/test_card_fullscreen: tests/test_card_fullscreen.c src/card_fullscreen.c 
 
 $(OUT)/test_classic_util: tests/test_classic_util.c src/classic/classic_util.c src/classic/classic_util.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_classic_util.c src/classic/classic_util.c
+
+# The Palm OS host on this machine, with a stand-in for the engine and a
+# thread that plays the owner; needs the host's SDL2 and libwayland-client.
+# CLASSIC_SAN adds flags (-fsanitize=address,undefined; -fsanitize=thread),
+# CLASSIC_WRAP goes before the host (valgrind --error-exitcode=9 ...).
+CLASSIC_SAN  ?=
+CLASSIC_WRAP ?=
+CHOST        ?= $(OUT)/classic-host
+.PHONY: test-classic-host
+test-classic-host: $(CLASSIC_GEN)/text-protocol.c
+	rm -rf $(CHOST) && mkdir -p $(CHOST)/engine/lib
+	$(HOSTCC) -O1 -g -Wall -Wextra $(CLASSIC_SAN) $$(pkg-config --cflags sdl2 wayland-client) -I$(CLASSIC_GEN) -Isrc/classic \
+	    -rdynamic -o $(CHOST)/test_classic_host $(CLASSIC_SRC) $(CLASSIC_GEN)/text-protocol.c tests/classic_poke.c \
+	    -Wl,--disable-new-dtags -Wl,-rpath,'$$ORIGIN/engine/lib' $$(pkg-config --libs sdl2 wayland-client) -ldl -pthread
+	$(HOSTCC) -O1 -g -Wall -Wextra $(CLASSIC_SAN) -shared -fPIC -o $(CHOST)/engine/lib/libMA_PalmosLinuxDal.so tests/classic_fake_engine.c
+	for l in PartsLib PmRomTokenLib System Emul68kStub Ui PmSystem; do \
+	    echo | $(HOSTCC) -shared -fPIC -x c - -o $(CHOST)/engine/lib/libMA_$$l.so || exit 1; done
+	tests/test_classic_host.sh $(CHOST) $(CLASSIC_WRAP)
 
 $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_present_geom.c src/present_geom.c

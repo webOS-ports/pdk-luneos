@@ -118,6 +118,26 @@ Palm OS's screen is scaled by a whole number where it fits, with the buttons
 beside it on a square or wide one. Of the hard keys, 2 is the Calendar and 4
 the launcher in this ROM; all four can be assigned in Palm OS's Prefs.
 
+## Tests
+
+- `tests/test_classic_util.c` (in `make test`): paths, the Luna mapping,
+  layout, pen, buttons, text and scaling.
+- `make test-classic-host` (in `make test` where the build machine has SDL2
+  and libwayland-client): the host itself, built for the build machine and
+  run without a display against `tests/classic_fake_engine.c`, a stand-in
+  that uses the host as the engine does, with `tests/classic_poke.c` pushing
+  the owner's touches and keys. It checks what the engine was sent, that
+  the card's files were imported, and that what was typed is saved when the
+  card is left and when the app is closed. `CLASSIC_SAN` and `CLASSIC_WRAP`
+  run it under the sanitizers and valgrind:
+
+  ```sh
+  make test-classic-host CLASSIC_SAN="-fsanitize=address,undefined"
+  make test-classic-host CLASSIC_SAN=-fsanitize=thread
+  make test-classic-host CLASSIC_WRAP="valgrind --error-exitcode=9 --trace-children=yes -q"
+  ```
+- `tests/test_classic_install.py`: the installer.
+
 ## Tested
 
 BraX3 and Q25: start, touch, the buttons, the on-screen keyboard, a memo kept

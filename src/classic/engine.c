@@ -66,11 +66,19 @@ static struct {
     if (!real_##name)                                                          \
         real_##name = (__typeof__(&name))dlsym(RTLD_NEXT, #name)
 
+// The C library's headers say these arguments are never NULL, and a compiler
+// that believes them drops the test. The engine is not held to that.
+static int given(const void *p)
+{
+    const void *volatile v = p;
+    return v != NULL;
+}
+
 // path, or where it is on LuneOS; sets errno and gives fail when too long
 #define MAPPED(var, path, fail)                                                \
     char var##_buf[PATH_CAP];                                                  \
     const char *var = path;                                                    \
-    if (eng.active && path) {                                                  \
+    if (eng.active && given(path)) {                                           \
         var = classic_path(&eng.dirs, path, var##_buf, sizeof(var##_buf));     \
         if (!var) {                                                            \
             errno = ENAMETOOLONG;                                              \
@@ -274,9 +282,7 @@ EXPORT void *dlopen(const char *file, int mode)
 EXPORT int dlclose(void *handle)
 {
     REAL(dlclose);
-    // dlfcn.h says handle is never NULL, and the compiler believes it
-    void *volatile given = handle;
-    return given || !eng.active ? real_dlclose(given) : 0;
+    return given(handle) || !eng.active ? real_dlclose(handle) : 0;
 }
 
 EXPORT int umount(const char *target);

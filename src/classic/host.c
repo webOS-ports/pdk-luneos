@@ -232,10 +232,11 @@ static int64_t last_write(void)
     DIR *d = opendir(dir);
     if (!d)
         return 0;
+    const int fd = dirfd(d);
     const struct dirent *e;
-    while ((e = readdir(d))) {
+    while (fd >= 0 && (e = readdir(d))) {
         struct stat st;
-        if (fstatat(dirfd(d), e->d_name, &st, 0) == 0) {
+        if (fstatat(fd, e->d_name, &st, 0) == 0) {
             const int64_t t = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
             if (t > newest)
                 newest = t;
