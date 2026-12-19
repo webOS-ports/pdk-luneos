@@ -37,7 +37,7 @@ HWGL_STANDINS := libEGL.so.1 libGLESv1_CM.so.1 libGLESv2.so.2
 HWGL_ARM     := $(OUT)/hwgl/libhwgl.so $(addprefix $(OUT)/hwgl/,$(HWGL_STANDINS))
 ARM_TARGETS  := $(OUT)/libpdl.so $(OUT)/libSDL-1.2.so.0 $(OUT)/egltest $(OUT)/crashcatch.so $(OUT)/libSDL_cinema.so $(OUT)/libGLES_CM.so \
                $(OUT)/libvfpvec.so $(OUT)/libgles2frame.so $(OUT)/libtitlefix.so $(OUT)/glfwd/libGLESv2.so $(OUT)/glfwd/libGLESv1_CM.so \
-               $(OUT)/glfwd/libEGL_title.so $(OUT)/libcxxarmel.so $(OUT)/libselfexe.so $(HWGL_ARM)
+               $(OUT)/glfwd/libEGL_title.so $(OUT)/libcxxarmel.so $(OUT)/libselfexe.so $(OUT)/classic $(HWGL_ARM)
 HOST_TARGETS := $(OUT)/pdkhost
 
 all: $(ARM_TARGETS) $(HOST_TARGETS)
@@ -185,6 +185,52 @@ $(OUT)/libtitlefix.so: src/titlefix.c src/titlefix.h | $(OUT)
 $(OUT)/libselfexe.so: src/selfexe.c src/selfexe.h | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -shared -Wl,-soname,libselfexe.so -o $@ src/selfexe.c -ldl
 
+# --- Palm OS: the card MotionApps' Classic engine runs in (src/classic) ------
+# The engine itself is not in this repository (docs/classic.md); the RPATH (not
+# RUNPATH, which would not reach the libraries it loads in turn) finds it
+# beside the executable. -rdynamic: the engine's calls into the C library go
+# to the executable's own functions first. SDL2's headers are the host's, as
+# the sysroot has none; -idirafter brings the part Debian keeps per machine.
+SDL2_INC    ?= /usr/include/SDL2
+SDL2_INC_MD ?= /usr/include/$(shell uname -m)-linux-gnu
+# text.xml is webOS's text-input protocol, from webos-wayland-extensions.
+CLASSIC_GEN := $(OUT)/classic-gen
+CLASSIC_SRC := src/classic/host.c src/classic/engine.c src/classic/osk.c src/classic/classic_util.c
+CLASSIC_HDR := src/classic/engine.h src/classic/osk.h src/classic/classic_util.h
+$(CLASSIC_GEN)/text-protocol.c: src/classic/text.xml | $(OUT)
+	mkdir -p $(CLASSIC_GEN)
+	wayland-scanner client-header $< $(CLASSIC_GEN)/text-client-protocol.h
+	wayland-scanner private-code $< $@
+$(OUT)/classic: $(CLASSIC_SRC) $(CLASSIC_HDR) $(CLASSIC_GEN)/text-protocol.c | $(OUT)
+	$(ARMCC) $(ARMCFLAGS) -fvisibility=hidden -isystem $(SDL2_INC) -idirafter $(SDL2_INC_MD) \
+	    -idirafter /usr/include -I$(CLASSIC_GEN) -rdynamic -o $@ \
+	    $(CLASSIC_SRC) $(CLASSIC_GEN)/text-protocol.c -Wl,--disable-new-dtags -Wl,-rpath,'$$ORIGIN/engine/lib' \
+	    -L$(SYSROOT)/usr/lib/$(TRIPLE) -l:libSDL2-2.0.so.0 -l:libwayland-client.so.0 -Wl,--allow-shlib-undefined -ldl -pthread
+
+# The app, as a package appinstalld takes.
+CLASSIC_ID  := org.webosports.app.classic
+CLASSIC_VER := $(shell sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' apps/classic/appinfo.json)
+CLASSIC_IPK := $(OUT)/$(CLASSIC_ID)_$(CLASSIC_VER)_all.ipk
+.PHONY: classic-ipk
+classic-ipk: $(CLASSIC_IPK)
+# CLASSIC_ENGINE: MotionApps' files, which this repository does not hold:
+# lib/libMA_*.so, palmos/rom0/ROM.bin and icon.png.
+CLASSIC_ENGINE ?= apps/classic/engine
+$(CLASSIC_IPK): $(OUT)/classic apps/classic/appinfo.json $(wildcard $(CLASSIC_ENGINE)/icon.png $(CLASSIC_ENGINE)/lib/* $(CLASSIC_ENGINE)/palmos/rom0/*)
+	@for f in lib/libMA_PalmosLinuxDal.so palmos/rom0/ROM.bin icon.png; do \
+	    test -f $(CLASSIC_ENGINE)/$$f || { echo "classic-ipk: $(CLASSIC_ENGINE)/$$f is missing, see docs/classic.md" >&2; exit 1; }; done
+	rm -rf $(OUT)/classic-ipk $@
+	mkdir -p $(OUT)/classic-ipk/data/usr/palm/applications/$(CLASSIC_ID)/engine $(OUT)/classic-ipk/control
+	cp apps/classic/appinfo.json $(CLASSIC_ENGINE)/icon.png $(OUT)/classic-ipk/data/usr/palm/applications/$(CLASSIC_ID)/
+	cp -r $(CLASSIC_ENGINE)/lib $(CLASSIC_ENGINE)/palmos $(OUT)/classic-ipk/data/usr/palm/applications/$(CLASSIC_ID)/engine/
+	install -m 0755 $(OUT)/classic $(OUT)/classic-ipk/data/usr/palm/applications/$(CLASSIC_ID)/classic
+	printf 'Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: WebOS Ports\nDescription: Palm OS applications\nSection: misc\nPriority: optional\n' \
+	    $(CLASSIC_ID) $(CLASSIC_VER) > $(OUT)/classic-ipk/control/control
+	echo 2.0 > $(OUT)/classic-ipk/debian-binary
+	tar --owner=0 --group=0 -czf $(OUT)/classic-ipk/control.tar.gz -C $(OUT)/classic-ipk/control ./control
+	tar --owner=0 --group=0 -czf $(OUT)/classic-ipk/data.tar.gz -C $(OUT)/classic-ipk/data ./usr
+	cd $(OUT)/classic-ipk && ar rc $(abspath $@) debian-binary control.tar.gz data.tar.gz
+
 # --- LD_PRELOAD fault reporter (debugging aid) -----------------------------
 $(OUT)/crashcatch.so: src/crashcatch.c | $(OUT)
 	$(ARMCC) $(ARMCFLAGS) -funwind-tables -shared -o $@ $< -ldl
@@ -259,8 +305,8 @@ $(DIST): $(addprefix $(OUT)/,$(DIST_LIBS)) tools/pdk-run
 
 # Host unit tests for the parts that do not need an ARM sysroot.
 HOSTCC ?= cc
-test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(OUT)/test_card_fullscreen \
-      $(OUT)/test_palm_glattr \
+test: $(OUT)/test_classic_util $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom \
+      $(OUT)/test_card_fullscreen $(OUT)/test_palm_glattr \
       $(OUT)/test_sdl_shim $(OUT)/test_pmlog_lock $(OUT)/test_vfpvec $(OUT)/test_libpdl \
       $(OUT)/test_titlefix $(OUT)/test_accel $(OUT)/test_swframe $(OUT)/test_hugepages \
       $(OUT)/test_sdl_rwops $(OUT)/test_deadhosts $(OUT)/test_sdl_shim_local \
@@ -274,6 +320,7 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	$(OUT)/test_glsl_fixup
 	$(OUT)/test_present_geom
 	$(OUT)/test_card_fullscreen
+	$(OUT)/test_classic_util
 	$(OUT)/test_palm_glattr
 	$(OUT)/test_sdl_shim
 	$(OUT)/test_sdl_shim_local
@@ -304,6 +351,9 @@ test: $(OUT)/test_cinema_stub $(OUT)/test_texdecode $(OUT)/test_present_geom $(O
 	 else echo "SKIP test_hwgl: needs the host's EGL and libwayland-client (pkg-config egl wayland-client)"; fi
 	python3 -I tests/test_assemble.py
 	python3 -I tests/test_pdk_install.py
+	python3 -I tests/test_classic_install.py
+	@if pkg-config --exists sdl2 wayland-client; then $(MAKE) --no-print-directory test-classic-host; \
+	 else echo "SKIP test_classic_host: needs the host's SDL2 and libwayland-client (pkg-config sdl2 wayland-client)"; fi
 	python3 -I tests/test_pdk_run.py
 
 # The GLES 2 frame on the host's Mesa, linked before libGLESv2 as pdk-run preloads it.
@@ -408,6 +458,28 @@ $(OUT)/test_swframe: tests/test_swframe.c src/swframe.c src/swframe.h | $(OUT)
 
 $(OUT)/test_card_fullscreen: tests/test_card_fullscreen.c src/card_fullscreen.c src/card_fullscreen.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -rdynamic -o $@ tests/test_card_fullscreen.c src/card_fullscreen.c -ldl
+
+$(OUT)/test_classic_util: tests/test_classic_util.c src/classic/classic_util.c src/classic/classic_util.h | $(OUT)
+	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_classic_util.c src/classic/classic_util.c
+
+# The Palm OS host on this machine, with a stand-in for the engine and a
+# thread that plays the owner; needs the host's SDL2 and libwayland-client.
+# CLASSIC_SAN adds flags (-fsanitize=address,undefined; -fsanitize=thread),
+# CLASSIC_WRAP goes before the host (valgrind --error-exitcode=9 ...).
+CLASSIC_SAN  ?=
+CLASSIC_WRAP ?=
+CHOST        ?= $(OUT)/classic-host
+.PHONY: test-classic-host
+test-classic-host: $(CLASSIC_GEN)/text-protocol.c
+	rm -rf $(CHOST) && mkdir -p $(CHOST)/engine/lib
+	$(HOSTCC) -O1 -g -Wall -Wextra $(CLASSIC_SAN) $$(pkg-config --cflags sdl2 wayland-client) -I$(CLASSIC_GEN) -Isrc/classic \
+	    -DCLASSIC_LUNA_SEND='"$(abspath $(CHOST))/luna-send"' -rdynamic -o $(CHOST)/test_classic_host $(CLASSIC_SRC) $(CLASSIC_GEN)/text-protocol.c tests/classic_poke.c \
+	    -Wl,--disable-new-dtags -Wl,-rpath,'$$ORIGIN/engine/lib' $$(pkg-config --libs sdl2 wayland-client) -ldl -pthread
+	$(HOSTCC) -O1 -g -Wall -Wextra $(CLASSIC_SAN) -shared -fPIC -o $(CHOST)/engine/lib/libMA_PalmosLinuxDal.so tests/classic_fake_engine.c
+	for l in PartsLib PmRomTokenLib System Emul68kStub Ui PmSystem; do \
+	    echo | $(HOSTCC) -shared -fPIC -x c - -o $(CHOST)/engine/lib/libMA_$$l.so || exit 1; done
+	install -m 0755 tests/classic_fake_luna_send.sh $(CHOST)/luna-send
+	tests/test_classic_host.sh $(CHOST) $(CLASSIC_WRAP)
 
 $(OUT)/test_present_geom: tests/test_present_geom.c src/present_geom.c src/present_geom.h | $(OUT)
 	$(HOSTCC) -O1 -g -Wall -Wextra -o $@ tests/test_present_geom.c src/present_geom.c

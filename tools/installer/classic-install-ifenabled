@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run the Classic installer only if the device owner opted in via the First
+# Use "Palm OS apps" choice, i.e. the enableLegacyClassic system preference is
+# true. Triggered by classic-install.path (the preference store changed),
+# after each run of pdk-install.service, and at each online boot by
+# classic-install.service. The installer itself returns at once when what
+# this image pins is already installed.
+#
+# With the tick taken away, what was installed is forgotten (the app itself
+# stays until the owner removes it), so that setting the tick again installs
+# afresh.
+set -eu
+
+p="$(luna-send -n 1 -f luna://com.palm.systemservice/getPreferences \
+        '{"keys":["enableLegacyClassic"]}' 2>/dev/null || true)"
+
+case "$p" in
+    *'"enableLegacyClassic":true'*|*'"enableLegacyClassic": true'*)
+        exec /usr/bin/classic-install ;;
+    *'"enableLegacyClassic":false'*|*'"enableLegacyClassic": false'*)
+        rm -f "${CLASSIC_DIR:-/var/lib/classic}/installed.json"
+        exit 0 ;;
+    *)
+        exit 0 ;;
+esac

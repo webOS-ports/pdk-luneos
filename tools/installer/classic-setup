@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""classic-setup - fetch Classic's package, check it, and install it.
+
+    classic-setup --url URL --sha256 HEX --size BYTES --dir /var/lib/classic \
+                  --id org.webosports.app.classic
+
+The package is the one "make classic-ipk" builds: the card of src/classic
+with MotionApps' engine and Palm OS's ROM. It is installed through
+appinstalld, like any app, so the owner can remove it like any app.
+
+Progress goes to stdout as lines "progress PERCENT DONE TOTAL WHAT", a
+failure as one line "error MESSAGE" and a non-zero exit, the way
+pdk-sysroot-assemble reports. --url may also be a local path.
+
+Only Python's standard library is used.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import urllib.parse
+import urllib.request
+
+CHUNK = 1 << 16
+INSTALL_URI = "luna://com.webos.appInstallService/install"
+
+
+class Failure(Exception):
+    """Something the owner should be told; the message says what."""
+
+
+def report(pct, done, total, what):
+    print(f"progress {pct} {done} {total} {what}", flush=True)
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(CHUNK), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def is_url(s):
+    return urllib.parse.urlparse(s).scheme in ("http", "https", "file")
+
+
+def fetch(src, dest, size, sha):
+    """Put the file with this size and checksum at dest. The download is 90%
+    of the run."""
+    part = dest + ".part"
+    got = 0
+    last = -1
+    try:
+        if is_url(src):
+            req = urllib.request.Request(src, headers={"User-Agent": "classic-setup"})
+            with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as o:
+                while b := r.read(CHUNK):
+                    o.write(b)
+                    got += len(b)
+                    if got > size:
+                        raise Failure("larger than pinned")
+                    pct = got * 90 // size
+                    if pct != last:
+                        last = pct
+                        report(pct, got, size, "downloading")
+        else:
+            shutil.copyfile(src, part)
+            got = os.path.getsize(part)
+        if got != size:
+            raise Failure(f"{got} bytes, pinned {size}")
+        h = sha256_file(part)
+        if h != sha:
+            raise Failure(f"checksum {h}, pinned {sha}")
+        os.replace(part, dest)
+    except (OSError, Failure, ValueError) as e:
+        try:
+            os.unlink(part)
+        except FileNotFoundError:
+            pass
+        raise Failure(f"could not fetch Classic: {src}: {e}") from e
+
+
+def install(luna, app_id, ipk, timeout):
+    """Hand the package to appinstalld and wait for its verdict."""
+    payload = json.dumps({"id": app_id, "ipkUrl": ipk, "subscribe": True})
+    try:
+        p = subprocess.Popen([luna, "-i", INSTALL_URI, payload], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True)
+    except OSError as e:
+        raise Failure(f"could not install Classic: {luna}: {e.strerror}") from e
+    timer = threading.Timer(timeout, p.kill)
+    timer.start()
+    verdict = "no answer from the installer"
+    try:
+        for line in p.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("returnValue") is False:
+                verdict = msg.get("errorText") or "refused"
+                break
+            details = msg.get("details") or {}
+            state = details.get("state")
+            if state == "installed":
+                verdict = None
+                break
+            if state == "install failed":
+                verdict = f"install failed ({details.get('errorCode')})"
+                break
+    finally:
+        timer.cancel()
+        p.kill()
+        p.wait()
+    if verdict:
+        raise Failure(f"could not install Classic: {verdict}")
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
+    ap.add_argument("--url", required=True)
+    ap.add_argument("--sha256", required=True)
+    ap.add_argument("--size", type=int, required=True)
+    ap.add_argument("--dir", required=True, help="where the download and installed.json go")
+    ap.add_argument("--id", required=True)
+    ap.add_argument("--luna-send", default="luna-send")
+    ap.add_argument("--timeout", type=float, default=300, help="seconds to wait for appinstalld")
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    a = parse_args(sys.argv[1:] if argv is None else argv)
+    ipk = os.path.join(a.dir, f"{a.id}.ipk")
+    record = os.path.join(a.dir, "installed.json")
+    try:
+        if a.size <= 0:
+            raise Failure("no size is pinned for Classic")
+        os.makedirs(a.dir, exist_ok=True)
+        fetch(a.url, ipk, a.size, a.sha256)
+        report(90, a.size, a.size, "installing")
+        install(a.luna_send, a.id, ipk, a.timeout)
+        with open(record + ".tmp", "w", encoding="ascii") as f:
+            json.dump({"id": a.id, "ipk": a.sha256}, f)
+        os.replace(record + ".tmp", record)
+        report(100, a.size, a.size, "done")
+    except Failure as e:
+        print(f"error {e}", flush=True)
+        return 1
+    except OSError as e:
+        print(f"error {e.strerror or e}: {e.filename or ''}".rstrip(": "), flush=True)
+        return 1
+    finally:
+        # appinstalld has its own copy by now, or the download is of no use
+        try:
+            os.unlink(ipk)
+        except OSError:
+            pass
+    print(f"installed {a.id}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

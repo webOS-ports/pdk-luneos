@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch for the Palm OS apps opt-in and install Classic
+Documentation=https://github.com/webOS-ports/pdk-luneos
+
+[Path]
+# com.palm.systemservice/setPreferences persists here; the First Use tick box
+# flips enableLegacyClassic, which modifies this store and fires the installer.
+PathModified=/var/luna/preferences/systemprefs.db
+Unit=classic-install.service
+
+[Install]
+WantedBy=multi-user.target
