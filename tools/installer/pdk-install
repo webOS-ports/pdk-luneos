@@ -1,7 +1,8 @@
 #!/bin/sh
-# pdk-install - download and set up what legacy webOS PDK games need, asking
-# before the download and showing its progress through the webOS notification
-# service, the way widevine-install fetches Google's Widevine CDM.
+# pdk-install - download and set up what legacy webOS PDK games need once the
+# owner has opted in and the download is confirmed, showing its progress through
+# the webOS notification service, the way widevine-install fetches Google's
+# Widevine CDM.
 #
 # LuneOS ships only this installer (free software). Nothing below is in the
 # image:
@@ -17,7 +18,9 @@
 # Driven by two system preferences, and re-run by pdk-install.path whenever the
 # preference store changes:
 #   enableLegacyPdk       - the owner ticked "legacy webOS games" in First Use
-#   pdkDownloadConfirmed  - the owner tapped "Download" in the prompt below
+#   pdkDownloadConfirmed  - the download was confirmed, by extras-confirm: on
+#                           Wi-Fi without asking, on mobile data in its one
+#                           prompt for all the proprietary extras
 # Once installed, an image update that pins new files installs them again
 # without asking (installed.json no longer matches sources.conf).
 set -u
@@ -42,7 +45,6 @@ fi
 : "${PDK_SHIMS_URL:=}"
 : "${PDK_SHIMS_SHA256:=}"
 : "${PDK_SHIMS_SIZE:=0}"
-: "${PDK_INSTALLED_MB:=510}"
 
 # --- webOS notifications (best-effort: they never fail the install) ----------
 _json() {
@@ -66,13 +68,6 @@ _close_alert() {
     _id=$(cat "$RUN/alert" 2>/dev/null || true)
     [ -n "$_id" ] && _luna com.webos.notification/closeAlert "$(_json alertId "$_id")" >/dev/null 2>&1
     rm -f "$RUN/alert" 2>/dev/null || true
-}
-_alert() {
-    mkdir -p "$RUN" 2>/dev/null || true
-    _close_alert
-    _r=$(_luna com.webos.notification/createAlert \
-        "$(_json sourceId "$SRC_ID" title "$1" message "$2" buttons "@$3")")
-    printf '%s' "$_r" | sed -n 's/.*"alertId" *: *"\([^"]*\)".*/\1/p' > "$RUN/alert" 2>/dev/null || true
 }
 # The shared progress dashboard (org.webosports.app.progress) redraws from this
 # file, rewritten whole each time. See widevine-install.
@@ -121,12 +116,6 @@ sys.exit(0 if (st.get("lock"), st.get("shims"), st.get("overlay")) == (lock_sha,
 EOF
 }
 
-_lock_mb() {
-    awk -v o="$PDK_OVERLAY_SIZE" -v s="$PDK_SHIMS_SIZE" \
-        '$1 != "snapshot" && $1 !~ /^#/ && NF == 5 { t += $3 } END { printf "%d", (t + o + s) / 1000000 + 0.5 }' \
-        "$PDK_LOCK" 2>/dev/null
-}
-
 # --- preconditions -------------------------------------------------------------
 _is_true "$(_pref enableLegacyPdk)" || { _close_alert; exit 0; }
 
@@ -147,20 +136,13 @@ fi
 update=0
 [ -f "$PDK_DEST/installed.json" ] && update=1
 
-# --- ask before the first download ---------------------------------------------
+# --- wait for the shared download confirmation ---------------------------------
+# One prompt for every proprietary extra is shown by extras-confirm, not here:
+# on Wi-Fi it confirms the download without asking, on mobile data it asks once
+# for all of them. The download waits until it sets pdkDownloadConfirmed. An
+# update (already confirmed once) is not gated on it.
 if [ "$update" = 0 ] && ! _is_true "$(_pref pdkDownloadConfirmed)"; then
-    mobile=$(_luna com.palm.connectionmanager/getStatus '{}' | python3 -I -c 'import json,sys
-try:
-    n=json.load(sys.stdin)
-    print("1" if n.get("wan",{}).get("connected") is True and n.get("wifi",{}).get("state")!="connected" else "")
-except Exception: print("")' 2>/dev/null)
-    msg="LuneOS can download what legacy webOS games need to run (about $(_lock_mb) MB, $PDK_INSTALLED_MB MB once installed): Debian's ARM libraries from Debian, HP Palm's webOS libraries and fonts, and LuneOS's compatibility layer. HP Palm's parts are proprietary; your use of them is subject to their terms."
-    [ "$PDK_OVERLAY_URL" = "none" ] && msg="LuneOS can download what legacy webOS games need to run (about $(_lock_mb) MB, $PDK_INSTALLED_MB MB once installed): Debian's ARM libraries from Debian and LuneOS's compatibility layer."
-    [ -n "$mobile" ] && msg="$msg You are on mobile data, so this may cost you."
-    dl_btn=$(_json label Download buttonType ok onclick "luna://com.palm.systemservice/setPreferences" params "@$(_json pdkDownloadConfirmed @true)")
-    no_btn=$(_json label "Not now" buttonType cancel onclick "luna://com.palm.systemservice/setPreferences" params "@$(_json enableLegacyPdk @false)")
-    _alert "Install support for legacy webOS games?" "$msg" "[$dl_btn, $no_btn]"
-    log "asked the owner to confirm the download"
+    log "waiting for the shared download confirmation"
     exit 0
 fi
 

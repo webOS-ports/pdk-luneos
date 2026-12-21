@@ -37,13 +37,16 @@ none, and `wayland-scanner` is needed for `text.xml`.
 
 An image does not carry Classic. Like the PDK runtime, it carries a small
 installer, and First Use offers "Palm OS apps" under *Proprietary*
-(`enableLegacyClassic`). The installer asks once more, downloads the
-package `make classic-ipk` built (a release asset of classic-engine, pinned
-by size and SHA-256 in the recipe's `/etc/classic/sources.conf`), and hands
-it to appinstalld, so Classic is an app the owner can remove like any other.
+(`enableLegacyClassic`). On Wi-Fi the download starts without asking; on
+mobile data `extras-confirm` asks once, in one prompt for every proprietary
+extra chosen. Once confirmed, the installer downloads the package `make
+classic-ipk` built (a release asset of classic-engine, pinned by size and
+SHA-256 in the recipe's `/etc/classic/sources.conf`), and hands it to
+appinstalld, so Classic is an app the owner can remove like any other.
 
-- `tools/installer/classic-install`: the prompt, the progress dashboard and
-  the toasts, as in `pdk-install`.
+- `tools/installer/classic-install`: waits for the shared confirmation, then
+  installs, showing the progress dashboard and the toasts, as in `pdk-install`.
+  The one download prompt is `extras-confirm`'s, not this installer's.
 - `tools/installer/classic-setup`: fetches, checks and installs; only
   Python's standard library.
 - `classic-install-ifenabled`, `classic-install.path`,

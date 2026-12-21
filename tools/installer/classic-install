@@ -1,7 +1,7 @@
 #!/bin/sh
 # classic-install - download and install Classic, which runs Palm OS
-# applications, asking before the download and showing its progress, the way
-# pdk-install does for the PDK runtime.
+# applications, once the owner has opted in and the download is confirmed,
+# showing its progress, the way pdk-install does for the PDK runtime.
 #
 # LuneOS ships only this installer (free software). What it downloads is one
 # app package, pinned by size and SHA-256 in /etc/classic/sources.conf: the
@@ -15,7 +15,9 @@
 # Driven by two system preferences, and re-run by classic-install.path
 # whenever the preference store changes:
 #   enableLegacyClassic       - the owner ticked "Palm OS apps" in First Use
-#   classicDownloadConfirmed  - the owner tapped "Download" in the prompt below
+#   classicDownloadConfirmed  - the download was confirmed, by extras-confirm:
+#                               on Wi-Fi without asking, on mobile data in its
+#                               one prompt for all the proprietary extras
 # Once installed, an image update that pins another package installs it
 # without asking (installed.json no longer matches sources.conf). An owner
 # who removes the app keeps it removed until the tick is taken away and set
@@ -63,13 +65,6 @@ _close_alert() {
     _id=$(cat "$RUN/alert" 2>/dev/null || true)
     [ -n "$_id" ] && _luna com.webos.notification/closeAlert "$(_json alertId "$_id")" >/dev/null 2>&1
     rm -f "$RUN/alert" 2>/dev/null || true
-}
-_alert() {
-    mkdir -p "$RUN" 2>/dev/null || true
-    _close_alert
-    _r=$(_luna com.webos.notification/createAlert \
-        "$(_json sourceId "$SRC_ID" title "$1" message "$2" buttons "@$3")")
-    printf '%s' "$_r" | sed -n 's/.*"alertId" *: *"\([^"]*\)".*/\1/p' > "$RUN/alert" 2>/dev/null || true
 }
 # The shared progress dashboard (org.webosports.app.progress) redraws from this
 # file, rewritten whole each time. See widevine-install.
@@ -135,20 +130,13 @@ if [ ! -x "$CLASSIC_PDK_RUN" ]; then
     exit 0
 fi
 
-# --- ask before the first download ---------------------------------------------
+# --- wait for the shared download confirmation ---------------------------------
+# One prompt for every proprietary extra is shown by extras-confirm, not here:
+# on Wi-Fi it confirms the download without asking, on mobile data it asks once
+# for all of them. The download waits until it sets classicDownloadConfirmed. An
+# update (already confirmed once) is not gated on it.
 if [ "$update" = 0 ] && ! _is_true "$(_pref classicDownloadConfirmed)"; then
-    mobile=$(_luna com.palm.connectionmanager/getStatus '{}' | python3 -I -c 'import json,sys
-try:
-    n=json.load(sys.stdin)
-    print("1" if n.get("wan",{}).get("connected") is True and n.get("wifi",{}).get("state")!="connected" else "")
-except Exception: print("")' 2>/dev/null)
-    mb=$(awk -v s="$CLASSIC_SIZE" 'BEGIN { printf "%d", s / 1000000 + 0.5 }')
-    msg="LuneOS can download Classic, which runs Palm OS applications (about $mb MB): MotionApps' Classic engine with Palm OS, and LuneOS's card for it. The engine and Palm OS are proprietary; your use of them is subject to their terms."
-    [ -n "$mobile" ] && msg="$msg You are on mobile data, so this may cost you."
-    dl_btn=$(_json label Download buttonType ok onclick "luna://com.palm.systemservice/setPreferences" params "@$(_json classicDownloadConfirmed @true)")
-    no_btn=$(_json label "Not now" buttonType cancel onclick "luna://com.palm.systemservice/setPreferences" params "@$(_json enableLegacyClassic @false)")
-    _alert "Install Classic for Palm OS apps?" "$msg" "[$dl_btn, $no_btn]"
-    log "asked the owner to confirm the download"
+    log "waiting for the shared download confirmation"
     exit 0
 fi
 
