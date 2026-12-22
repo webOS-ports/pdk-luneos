@@ -146,6 +146,47 @@ if [ "$update" = 0 ] && ! _is_true "$(_pref pdkDownloadConfirmed)"; then
     exit 0
 fi
 
+# --- is this a good moment? ----------------------------------------------------
+# A download that did not get through exits with 75, and pdk-install.service
+# runs this again later (RestartForceExitStatus). $RUN/retry holds how many
+# failed and on which network. A retry does not move to mobile data by itself:
+# on Wi-Fi the download was confirmed without asking, so nobody agreed to that.
+EX_RETRY=75
+MAX_TRIES=10
+_conn() {
+    _luna com.palm.connectionmanager/getStatus '{}' | python3 -I -c '
+import json, sys
+try:
+    n = json.load(sys.stdin)
+    if n.get("isInternetConnectionAvailable") is False:
+        print("none")
+    elif n.get("wifi", {}).get("state") == "connected":
+        print("wifi")
+    elif n.get("wan", {}).get("connected") is True:
+        print("mobile")
+    else:
+        print("unknown")
+except (ValueError, AttributeError):
+    print("unknown")' 2>/dev/null
+}
+_retry_later() {
+    mkdir -p "$RUN" 2>/dev/null || true
+    echo "$tries $1" > "$RUN/retry"
+    exit "$EX_RETRY"
+}
+tries=0; net=""
+[ -r "$RUN/retry" ] && read -r tries net < "$RUN/retry"
+case "$tries" in ''|*[!0-9]*) tries=0 ;; esac
+conn=$(_conn)
+if [ "$conn" = none ]; then
+    log "no internet connection; trying again later"
+    _retry_later "${net:-wifi}"
+fi
+if [ "$conn" = mobile ] && [ -n "$net" ] && [ "$net" != mobile ]; then
+    log "on mobile data now; waiting for Wi-Fi"
+    _retry_later "$net"
+fi
+
 # --- download, check and set up ------------------------------------------------
 mkdir -p "$RUN" 2>/dev/null || true
 if ! mkdir "$RUN/lock" 2>/dev/null; then
@@ -191,13 +232,20 @@ sed 's/^/pdk-install: /' "$out"
 if [ "$rc" -ne 0 ]; then
     _state failed -1 "Could not be installed" 0 0
     case "$err" in
-        *"could not fetch"*) _toast "Could not download what legacy webOS games need. Check your connection; it will try again." ;;
+        *"could not fetch"*)
+            tries=$((tries + 1))
+            [ "$tries" -eq 1 ] && _toast "Could not download what legacy webOS games need. Check your connection; it will try again."
+            log "download failed (try $tries): ${err:-exit $rc}"
+            [ "$tries" -lt "$MAX_TRIES" ] && _retry_later "$conn"
+            rm -f "$RUN/retry"
+            exit 1 ;;
         *) _toast "Legacy webOS game support could not be installed." ;;
     esac
     log "failed: ${err:-exit $rc}"; exit 1
 fi
 
 _state "done" 100 "" 0 0
+rm -f "$RUN/retry"
 if [ "$update" = 1 ]; then
     _toast "Legacy webOS game support was updated."
 else

@@ -211,7 +211,7 @@ class Case(unittest.TestCase):
         self.prefs(enableLegacyClassic=True, classicDownloadConfirmed=True)
         self.write_conf(CLASSIC_SHA256="c" * 64)
         r, calls = self.run_script()
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 75)
         self.assertEqual(self.installs(calls), [])
         self.assertIn("Check your connection", self.toasts(calls)[0])
         self.assertFalse(os.path.exists(os.path.join(self.dir, "installed.json")))
@@ -224,8 +224,21 @@ class Case(unittest.TestCase):
         for size in (len(self.ipk) - 1, len(self.ipk) + 1):
             self.write_conf(CLASSIC_SIZE=str(size))
             r, calls = self.run_script()
-            self.assertEqual(r.returncode, 1)
+            self.assertEqual(r.returncode, 75)
             self.assertEqual(self.installs(calls), [])
+
+    def test_a_dropped_download_is_tried_again(self):
+        # Exit status 75 has the unit run it again. The rest of the retry
+        # logic is pdk-install's, tested there.
+        self.prefs(enableLegacyClassic=True, classicDownloadConfirmed=True)
+        self.write_conf(CLASSIC_URL="file://" + self.p("gone.ipk"))
+        for toasts in (1, 0):
+            r, calls = self.run_script()
+            self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+            self.assertEqual(len(self.toasts(calls)), toasts)
+        self.write_conf()
+        self.assertEqual(self.run_script()[0].returncode, 0)
+        self.assertFalse(os.path.exists(self.p("run/retry")))
 
     def test_appinstalld_fails(self):
         self.prefs(enableLegacyClassic=True, classicDownloadConfirmed=True)

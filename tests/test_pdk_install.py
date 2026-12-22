@@ -42,7 +42,7 @@ elif uri.endswith("/setPreferences"):
 elif uri.endswith("/createAlert"):
     print('{"returnValue": true, "alertId": "a1"}')
 elif uri.endswith("/getStatus"):
-    print('{"returnValue": true, "wifi": {"state": "connected"}}')
+    print(os.environ.get("FAKE_NET") or '{"returnValue": true, "wifi": {"state": "connected"}}')
 else:
     print('{"returnValue": true}')
 '''
@@ -182,7 +182,7 @@ class InstallerCase(unittest.TestCase):
         self.assertEqual(self.run_installer()[0].returncode, 0)
         self.write_conf(PDK_SHIMS_SHA256="c" * 64)
         r, calls = self.run_installer()
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 75)
         self.assertIn("Check your connection", self.toasts(calls)[0])
         self.assertEqual(self.installed_pdl(), b"pdl 1")
         with open(self.p("run/progress.json")) as f:
@@ -214,6 +214,80 @@ class InstallerCase(unittest.TestCase):
         r, _ = self.run_installer()
         self.assertEqual(r.returncode, 0)
         self.assertIn("does not say where", r.stdout)
+
+    # --- retries: exit status 75 has the unit run it again later
+    def retry_file(self):
+        with open(self.p("run/retry")) as f:
+            return f.read().split()
+
+    def with_net(self, net):
+        os.environ["FAKE_NET"] = json.dumps(net)
+        self.addCleanup(os.environ.pop, "FAKE_NET", None)
+
+    WIFI = {"isInternetConnectionAvailable": True, "wifi": {"state": "connected"}, "wan": {"connected": True}}
+    MOBILE = {"isInternetConnectionAvailable": True, "wifi": {"state": "disconnected"}, "wan": {"connected": True}}
+    OFFLINE = {"isInternetConnectionAvailable": False, "wifi": {"state": "disconnected"}, "wan": {"connected": False}}
+
+    def test_a_dropped_download_is_tried_again(self):
+        self.prefs(enableLegacyPdk=True, pdkDownloadConfirmed=True)
+        self.with_net(self.WIFI)
+        self.write_conf(PDK_SHIMS_URL="file://" + self.p("gone.tar.xz"))
+        r, calls = self.run_installer()
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
+        self.assertEqual(len(self.toasts(calls)), 1)
+        self.assertEqual(self.retry_file(), ["1", "wifi"])
+        r, calls = self.run_installer()
+        self.assertEqual(r.returncode, 75)
+        self.assertEqual(self.toasts(calls), [], "one toast, not one per try")
+        self.write_conf()
+        r, calls = self.run_installer()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.toasts(calls)), 1)
+        self.assertFalse(os.path.exists(self.p("run/retry")))
+
+    def test_a_retry_does_not_move_to_mobile_data(self):
+        self.prefs(enableLegacyPdk=True, pdkDownloadConfirmed=True)
+        self.with_net(self.WIFI)
+        self.write_conf(PDK_SHIMS_URL="file://" + self.p("gone.tar.xz"))
+        self.assertEqual(self.run_installer()[0].returncode, 75)
+        self.write_conf()
+        self.with_net(self.MOBILE)
+        r, calls = self.run_installer()
+        self.assertEqual(r.returncode, 75)
+        self.assertNotIn("launch", self.methods(calls))
+        self.assertIn("waiting for Wi-Fi", r.stdout)
+        self.with_net(self.WIFI)
+        self.assertEqual(self.run_installer()[0].returncode, 0)
+
+    def test_a_retry_on_mobile_data_that_was_agreed_to(self):
+        self.prefs(enableLegacyPdk=True, pdkDownloadConfirmed=True)
+        self.with_net(self.MOBILE)
+        self.write_conf(PDK_SHIMS_URL="file://" + self.p("gone.tar.xz"))
+        self.assertEqual(self.run_installer()[0].returncode, 75)
+        self.write_conf()
+        self.assertEqual(self.run_installer()[0].returncode, 0)
+
+    def test_offline_waits_in_silence(self):
+        self.prefs(enableLegacyPdk=True, pdkDownloadConfirmed=True)
+        self.with_net(self.OFFLINE)
+        for _ in range(3):
+            r, calls = self.run_installer()
+            self.assertEqual(r.returncode, 75)
+            self.assertEqual(self.toasts(calls), [])
+            self.assertNotIn("launch", self.methods(calls))
+        self.assertEqual(self.retry_file()[0], "0", "being offline is not a failed try")
+        self.with_net(self.WIFI)
+        self.assertEqual(self.run_installer()[0].returncode, 0)
+
+    def test_gives_up_in_the_end(self):
+        self.prefs(enableLegacyPdk=True, pdkDownloadConfirmed=True)
+        self.with_net(self.WIFI)
+        self.write_conf(PDK_SHIMS_URL="file://" + self.p("gone.tar.xz"))
+        os.makedirs(self.p("run"))
+        with open(self.p("run/retry"), "w") as f:
+            f.write("9 wifi\n")
+        self.assertEqual(self.run_installer()[0].returncode, 1)
+        self.assertFalse(os.path.exists(self.p("run/retry")))
 
 
 if __name__ == "__main__":
