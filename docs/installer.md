@@ -4,9 +4,11 @@ A LuneOS image does not carry the PDK runtime. Palm's libraries and fonts
 cannot be redistributed, and the rest is some 500 MB that most owners will
 never use. Instead the image carries a small free installer, and First Use
 offers "Legacy webOS games" under *Proprietary*, beside Widevine. Ticking it
-sets the `enableLegacyPdk` system preference; the installer asks once more
-before it downloads (on mobile data it says so), then fetches everything,
-checks it and sets it up under `/var/lib/pdk`, which `/opt/pdk` points at.
+sets the `enableLegacyPdk` system preference. On Wi-Fi the download starts
+without asking; on mobile data `extras-confirm` asks once, in a single prompt
+for every proprietary extra the owner chose. Once confirmed, the installer
+fetches everything, checks it and sets it up under `/var/lib/pdk`, which
+`/opt/pdk` points at.
 
 It works the way `widevine-install` does, and uses the same progress
 dashboard and notifications.
@@ -34,8 +36,10 @@ installs them at the next boot or preference change without asking again.
 
 ## The pieces
 
-- `tools/installer/pdk-install`: the prompt, the progress dashboard and the
-  toasts; runs the assembler.
+- `tools/installer/pdk-install`: waits for the shared confirmation, then runs
+  the assembler, showing the progress dashboard and the toasts. The one
+  download prompt is `extras-confirm`'s (the `proprietary-extras-confirm`
+  package), not this installer's.
 - `tools/installer/pdk-install-ifenabled`, `pdk-install.path`,
   `pdk-install.service`: run it when `enableLegacyPdk` turns on, and at each
   online boot.

@@ -146,17 +146,15 @@ class Case(unittest.TestCase):
         self.assertNotIn("createAlert", self.methods(calls))
         self.assertNotIn("install", self.methods(calls))
 
-    def test_asks_first(self):
+    def test_waits_for_the_shared_confirmation(self):
+        # The one prompt for all the proprietary extras is extras-confirm's job,
+        # not this installer's. Opted in and the PDK runtime present, but not yet
+        # confirmed, it neither prompts nor installs: it waits.
         self.prefs(enableLegacyClassic=True)
         r, calls = self.run_script()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        alert = [c for c in calls if c["uri"].endswith("/createAlert")]
-        self.assertEqual(len(alert), 1)
-        buttons = alert[0]["payload"]["buttons"]
-        self.assertEqual([b["label"] for b in buttons], ["Download", "Not now"])
-        self.assertEqual(buttons[0]["params"], {"classicDownloadConfirmed": True})
-        self.assertEqual(buttons[1]["params"], {"enableLegacyClassic": False})
-        self.assertIn("proprietary", alert[0]["payload"]["message"])
+        self.assertNotIn("createAlert", self.methods(calls))
+        self.assertIn("waiting for the shared download confirmation", r.stdout)
         self.assertEqual(self.installs(calls), [])
 
     def test_installs_then_nothing_to_do(self):

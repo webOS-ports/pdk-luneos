@@ -140,17 +140,15 @@ class InstallerCase(unittest.TestCase):
         self.assertNotIn("createAlert", self.methods(calls))
         self.assertFalse(os.path.exists(self.dest))
 
-    def test_asks_first(self):
+    def test_waits_for_the_shared_confirmation(self):
+        # The one prompt for all the proprietary extras is extras-confirm's job,
+        # not this installer's. Opted in but not yet confirmed, it neither
+        # prompts nor downloads: it waits for pdkDownloadConfirmed.
         self.prefs(enableLegacyPdk=True)
         r, calls = self.run_installer()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        alert = [c for c in calls if c["uri"].endswith("/createAlert")]
-        self.assertEqual(len(alert), 1)
-        buttons = alert[0]["payload"]["buttons"]
-        self.assertEqual([b["label"] for b in buttons], ["Download", "Not now"])
-        self.assertEqual(buttons[0]["params"], {"pdkDownloadConfirmed": True})
-        self.assertEqual(buttons[1]["params"], {"enableLegacyPdk": False})
-        self.assertIn("HP Palm", alert[0]["payload"]["message"])
+        self.assertNotIn("createAlert", self.methods(calls))
+        self.assertIn("waiting", r.stdout)
         self.assertFalse(os.path.exists(self.dest))
 
     def test_installs_then_nothing_to_do(self):
