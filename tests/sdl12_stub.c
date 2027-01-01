@@ -71,6 +71,21 @@ struct SDL_Surface {
 };
 
 int stub_surfaces_made, stub_surfaces_freed, stub_create_fail;
+int stub_quits, stub_subsystem_quits;
+unsigned stub_quit_flags;
+
+void SDL_Quit(void);
+void SDL_Quit(void)
+{
+    stub_quits++;
+}
+
+void SDL_QuitSubSystem(unsigned flags);
+void SDL_QuitSubSystem(unsigned flags)
+{
+    stub_subsystem_quits++;
+    stub_quit_flags = flags;
+}
 int stub_flips, stub_updates, stub_swaps, stub_display_formats;
 int stub_palette_flags = -1;                        // the flags of the last palette change
 const struct SDL_PixelFormat *stub_converted_to;    // the format of the last conversion

@@ -38,6 +38,19 @@
 // size is compared with the card's at every present. (libdecor holds a resize
 // back in the same way; pdk-run keeps SDL2 from using it.)
 //
+// The close of a card thrown away comes through the webOS shell surface too, and
+// not through xdg_toplevel, so SDL2 never hears of it: it is handed on as the
+// SDL_QUIT a title was sent on webOS. A title in the card view may present
+// nothing, so the queue is looked at when it takes its events as well, not only
+// after a present (card_fullscreen_poll). A window that did not take a size
+// is given it again at a present only, so that a title draining its events
+// does not use the tries up within one frame.
+//
+// SDL2 closes its Wayland connection when the title quits the video subsystem,
+// and our proxies and queue are of that connection: they go first
+// (card_fullscreen_video_quit), or the next look at the queue would be at a
+// display that is freed.
+//
 // PDK_NO_FULLSCREEN, set to anything but "0", leaves the card as it is.
 
 #include "card_fullscreen.h"
@@ -181,6 +194,7 @@ static struct {
     void (*get_size)(void *, int *, int *);
     uint32_t (*get_flags)(void *);
     int (*set_fullscreen)(void *, uint32_t);
+    int (*push_event)(void *);
 } sdl;
 
 static int sdl_found(void)
@@ -200,6 +214,8 @@ static int sdl_found(void)
         memcpy(&sdl.get_flags, &s, sizeof(s));
         s = sym(lib, "SDL_SetWindowFullscreen");
         memcpy(&sdl.set_fullscreen, &s, sizeof(s));
+        s = sym(lib, "SDL_PushEvent");
+        memcpy(&sdl.push_event, &s, sizeof(s));
     }
     return sdl.window_from_id && sdl.wm_info;
 }
@@ -211,12 +227,16 @@ static int sdl_found(void)
 #define MAX_RESIZES 30          // times in a row a window that will not take a size is given it
 
 #define SDL2_WINDOW_FULLSCREEN 0x1u
+#define SDL2_QUIT 0x100u
 
 static int s_pending;           // presents left to look for windows
 static int s_asked;
 static int s_windowed;          // the mode was set without SDL_FULLSCREEN
 static void *s_display;         // where the state below belongs
 static void *s_queue, *s_shell;
+static int s_closed;            // the compositor asked for the card's end
+static int s_busy;              // one thread at a time in here
+static int s_gone;              // the video subsystem was quit while in here
 static int s_no_shell;          // that display has no wl_webos_shell
 // a surface asked already: its shell surface, its SDL2 window's id, and the
 // size the compositor last gave it (card_w > 0 once it has), with how many more
@@ -289,7 +309,8 @@ static void ss_size(void *data, void *ss, int32_t w, int32_t h)
 
 static void ss_close(void *data, void *ss)
 {
-    (void)data; (void)ss;     // xdg_toplevel's close reaches SDL2 as well
+    (void)data; (void)ss;
+    s_closed = 1;
 }
 
 static void ss_exposed(void *data, void *ss, void *rectangles)
@@ -406,12 +427,15 @@ void card_fullscreen_windowed(int windowed)
 }
 
 // Hand each size the compositor gave on to the window still on that surface,
-// until the window has it.
-static void resize_windows(void)
+// until the window has it. Between presents only a size that has just come is
+// handed on: whether the window took it is looked at after a present.
+static void resize_windows(int presented)
 {
     for (int i = 0; i < MAX_WINDOWS; i++) {
         struct asked *a = &s_slots[i];
         if (a->card_w <= 0 || a->resizes <= 0)
+            continue;
+        if (!presented && a->resizes < MAX_RESIZES)
             continue;
         const int w = a->card_w, h = a->card_h;
         void *window = sdl.window_from_id ? sdl.window_from_id(a->window_id) : NULL;
@@ -441,13 +465,81 @@ static void resize_windows(void)
     }
 }
 
-void card_fullscreen_presented(void)
+// What came for our proxies.
+static void take_events(int presented)
 {
-    if (s_queue && s_display) {     // what came for our proxies
-        (void)wl.dispatch_queue_pending(s_display, s_queue);
-        resize_windows();
+    if (!s_queue || !s_display)
+        return;
+    (void)wl.dispatch_queue_pending(s_display, s_queue);
+    resize_windows(presented);
+    if (s_closed) {
+        s_closed = 0;
+        // SDL2's SDL_Event is 56 bytes: the type, then the time it fills in
+        _Alignas(8) unsigned char event[128] = { 0 };
+        const uint32_t type = SDL2_QUIT;
+        memcpy(event, &type, sizeof(type));
+        if (sdl.push_event)
+            (void)sdl.push_event(event);
+        if (verbose())
+            (void)fprintf(stderr, "[sdlshim] card closed: SDL_QUIT\n");
     }
-    if (s_pending <= 0)
+}
+
+// A title may present on one thread and take its events on another, and either
+// may be called again from in here, by an event filter of the title's.
+static int enter(void)
+{
+    return !__atomic_exchange_n(&s_busy, 1, __ATOMIC_ACQUIRE);
+}
+
+// The display's state, let go of without a call to libwayland: for a display
+// that may be closed already.
+static void abandon_display(void)
+{
+    memset(s_slots, 0, sizeof(s_slots));
+    s_shell = s_queue = NULL;
+    s_no_shell = 0;
+    s_display = NULL;
+}
+
+static void leave(void)
+{
+    if (__atomic_exchange_n(&s_gone, 0, __ATOMIC_ACQ_REL)) {
+        abandon_display();
+        s_pending = 0;
+        s_closed = 0;
+    }
+    __atomic_store_n(&s_busy, 0, __ATOMIC_RELEASE);
+}
+
+void card_fullscreen_poll(void)
+{
+    if (enter()) {
+        take_events(0);
+        leave();
+    }
+}
+
+void card_fullscreen_video_quit(void)
+{
+    if (enter()) {
+        if (s_display)
+            forget_display();
+        s_pending = 0;
+        s_closed = 0;
+        leave();
+    } else {
+        // from in here, by an event filter of the title's, or while another
+        // thread is: that one lets go when it leaves, and touches no proxy
+        // after the call that brought us here
+        __atomic_store_n(&s_gone, 1, __ATOMIC_RELEASE);
+    }
+}
+
+static void presented(void)
+{
+    take_events(1);
+    if (__atomic_load_n(&s_gone, __ATOMIC_ACQUIRE) || s_pending <= 0)
         return;
     s_pending--;
     if (!sdl_found() || !wl_found()) {
@@ -478,6 +570,14 @@ void card_fullscreen_presented(void)
     }
     if (found)
         s_pending = 0;
+}
+
+void card_fullscreen_presented(void)
+{
+    if (enter()) {
+        presented();
+        leave();
+    }
 }
 
 int card_fullscreen_asked(void)

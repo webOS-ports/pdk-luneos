@@ -1212,6 +1212,7 @@ int SDL_PollEvent(void *event)
     if (!real) real = (pollevent_fn)dlsym(RTLD_NEXT, "SDL_PollEvent");
     if (!real) return 0;
 
+    card_fullscreen_poll();
     for (;;) {
         int r = real(event);
         if (r > 0) { fix_event_coords(event); note_taken(event); trace_event(event, "PollEvent"); }
@@ -1228,6 +1229,7 @@ int SDL_WaitEvent(void *event)
     if (!real) real = (waitevent_fn)dlsym(RTLD_NEXT, "SDL_WaitEvent");
     if (!real) return 0;
 
+    card_fullscreen_poll();     // and sdl12-compat waits in SDL_PollEvent, above
     for (;;) {
         int r = real(event);
         if (r > 0) { fix_event_coords(event); note_taken(event); trace_event(event, "WaitEvent"); }
@@ -1235,6 +1237,38 @@ int SDL_WaitEvent(void *event)
             return r;
         TRACE("dropping SDL_VIDEORESIZE (wait)");
     }
+}
+
+// The title quits video, or all of SDL: SDL2 closes its Wayland connection
+// then, so what the card's full screen made on it goes first. A title may quit
+// and set a mode again; that starts afresh.
+#define SDL12_INIT_VIDEO 0x20u
+
+void SDL_QuitSubSystem(uint32_t flags)
+{
+    typedef void (*quitsub_fn)(uint32_t);
+    static quitsub_fn real;
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_QuitSubSystem");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    if (flags & SDL12_INIT_VIDEO)
+        card_fullscreen_video_quit();
+    if (real)
+        real(flags);
+}
+
+void SDL_Quit(void)
+{
+    typedef void (*quit_fn)(void);
+    static quit_fn real;
+    if (!real) {
+        void *sym = dlsym(RTLD_NEXT, "SDL_Quit");
+        memcpy(&real, &sym, sizeof(real));
+    }
+    card_fullscreen_video_quit();
+    if (real)
+        real();
 }
 
 // SDL 1.2's SDL_Event: its largest members are the keyboard event (20 bytes)
@@ -1257,6 +1291,7 @@ int SDL_PeepEvents(void *events, int numevents, int action, uint32_t mask)
     }
     if (!real)
         return -1;
+    card_fullscreen_poll();
     const int r = real(events, numevents, action, mask);
     if (events && (action == SDL12_PEEKEVENT || action == SDL12_GETEVENT))
         for (int i = 0; i < r && i < numevents; i++) {

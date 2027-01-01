@@ -1513,6 +1513,25 @@ static int run(const char *name, void (*test)(void))
     return 0;
 }
 
+// The shim takes the title's quit, for the card's Wayland proxies, and hands
+// it on as it came.
+extern int stub_quits, stub_subsystem_quits;
+extern unsigned stub_quit_flags;
+void SDL_Quit(void);
+void SDL_QuitSubSystem(uint32_t flags);
+
+static void quit_reaches_sdl(void)
+{
+    set_video_mode(0);
+    SDL_QuitSubSystem(0x10);                            // audio only
+    CHECK(stub_subsystem_quits == 1 && stub_quit_flags == 0x10 && stub_quits == 0);
+    SDL_QuitSubSystem(0x20);                            // video
+    CHECK(stub_subsystem_quits == 2 && stub_quit_flags == 0x20 && stub_quits == 0);
+    SDL_Quit();
+    SDL_Quit();                                         // and atexit's, after the title's own
+    CHECK(stub_subsystem_quits == 2 && stub_quits == 2);
+}
+
 int main(void)
 {
     int failed = 0;
@@ -1579,6 +1598,7 @@ int main(void)
     failed += run("a flip while another thread has the context is not", software_flip_while_context_held);
     failed += run("a new mode-set takes the context back first", software_mode_set_takes_the_context_back);
     failed += run("a GL title's mode-set keeps its context", gl_mode_set_keeps_the_context);
+    failed += run("a quit is handed on to SDL", quit_reaches_sdl);
     printf("%s\n", failed ? "FAILED" : "all passed");
     return failed != 0;
 }
