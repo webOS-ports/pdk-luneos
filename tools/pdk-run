@@ -57,6 +57,7 @@ SYSROOT=${PDK_SYSROOT:-$PDK/sysroot}
 # What an image brings itself: pdk-installer replaces $PDK whole at each
 # install, so the helpers it builds for the device live here instead.
 LIBEXEC=${PDK_LIBEXEC:-/usr/libexec/pdk}
+SYSFS=${PDK_SYSFS:-/sys}
 APPDIR="$1"
 BIN="$2"
 shift 2 2>/dev/null || true   # anything left is for the game itself
@@ -150,7 +151,7 @@ ARGV0="$PWD/$BINNAME"
 # only cosmetic: the shim scales undersized modes up to this figure, so getting it
 # wrong leaves the game rendering to a rectangle the display does not have.
 if [ -z "$PDK_SCREEN_WIDTH" ] || [ -z "$PDK_SCREEN_HEIGHT" ]; then
-    for status in /sys/class/drm/*/status; do
+    for status in "$SYSFS"/class/drm/*/status; do
         [ -r "$status" ] || continue
         read -r state < "$status" 2>/dev/null || continue
         [ "$state" = "connected" ] || continue
@@ -167,6 +168,22 @@ if [ -z "$PDK_SCREEN_WIDTH" ] || [ -z "$PDK_SCREEN_HEIGHT" ]; then
         : "${PDK_SCREEN_HEIGHT:=$mh}"
         break
     done
+fi
+# A Halium device's vendor kernel can have a framebuffer and no DRM. Its mode
+# line is U:1536x2048p-0.
+fbmode=$SYSFS/class/graphics/fb0/modes
+if { [ -z "$PDK_SCREEN_WIDTH" ] || [ -z "$PDK_SCREEN_HEIGHT" ]; } && [ -r "$fbmode" ]; then
+    read -r mode < "$fbmode" 2>/dev/null || mode=
+    mode=${mode#*:}
+    mw=${mode%%x*}
+    mh=${mode#*x}
+    mh=${mh%%[!0-9]*}
+    case "$mode:$mw$mh" in
+        *:*[!0-9]*) ;;
+        [1-9]*x[1-9]*)
+            : "${PDK_SCREEN_WIDTH:=$mw}"
+            : "${PDK_SCREEN_HEIGHT:=$mh}" ;;
+    esac
 fi
 : "${PDK_SCREEN_WIDTH:=1024}"
 : "${PDK_SCREEN_HEIGHT:=768}"

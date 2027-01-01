@@ -811,5 +811,53 @@ class HwglHelper(NativeBase):
         self.assertEqual(self.found({"PDK_HWGL": ""}), ("", False))
 
 
+class ScreenSize(Launch):
+    """The panel's mode, from DRM or else from the framebuffer."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp, "qemu-arm"), "a") as f:
+            f.write('printf "screen=%s\\n" "${PDK_SCREEN_WIDTH}x$PDK_SCREEN_HEIGHT"\n')
+
+    def game_args(self, shell, *args):
+        return super().game_args(shell, *args)[:-1]  # and the screen= line
+
+    def sysfs(self, name, data):
+        path = os.path.join(self.tmp, "sys", "class", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(data)
+
+    def check_screen(self, want, **extra):
+        env = {"PDK_SYSFS": os.path.join(self.tmp, "sys"), "PDK_SCREEN_WIDTH": "", "PDK_SCREEN_HEIGHT": ""}
+        env.update(extra)
+        for sh in SHELLS:
+            with self.subTest(shell=sh[0]):
+                self.assertEqual(self.launch(sh, extra=env)[-1], "screen=" + want)
+
+    def test_neither(self):
+        self.check_screen("1024x768")
+
+    def test_framebuffer(self):
+        self.sysfs("graphics/fb0/modes", "U:1536x2048p-0\n")
+        self.check_screen("1536x2048")
+
+    def test_drm_wins(self):
+        self.sysfs("graphics/fb0/modes", "U:1536x2048p-0\n")
+        self.sysfs("drm/card0-DSI-1/status", "connected\n")
+        self.sysfs("drm/card0-DSI-1/modes", "800x1280\n")
+        self.check_screen("800x1280")
+
+    def test_app_setting_wins(self):
+        self.sysfs("graphics/fb0/modes", "U:1536x2048p-0\n")
+        self.check_screen("320x480", PDK_SCREEN_WIDTH="320", PDK_SCREEN_HEIGHT="480")
+
+    def test_useless_modes_passed_over(self):
+        for mode in ("", "\n", "U:0x0p-0\n", "U:x\n", "none\n", "U:1536\n"):
+            with self.subTest(mode=mode):
+                self.sysfs("graphics/fb0/modes", mode)
+                self.check_screen("1024x768")
+
+
 if __name__ == "__main__":
     unittest.main()
